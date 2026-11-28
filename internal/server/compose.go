@@ -399,6 +399,32 @@ func blitPane(setCell func(x, y int, ch rune, fg, bg int32, style uint8), p *pan
 	}
 }
 
+// blitSnapshotLine draws a frozen row in terminal columns. Wide characters
+// occupy two columns, with a space drawn in the continuation cell. The
+// caller supplies selection and cursor highlights in the same coordinates.
+func blitSnapshotLine(setCell helpSetCell, line copyLine, x0, y, width int, hl func(col int) (fg, bg int32, style uint8, ok bool), mapColor func(int32, bool) int32) {
+	if mapColor == nil {
+		mapColor = func(c int32, _ bool) int32 { return c }
+	}
+	for x := 0; x < width; x++ {
+		cell := blankCopyCell()
+		if x < len(line.cells) {
+			cell = line.cells[x]
+		}
+		ch := cell.Ch
+		if ch == 0 {
+			ch = ' '
+		}
+		fg, bg, style := mapColor(cell.FG, true), mapColor(cell.BG, false), cell.Style
+		if hl != nil {
+			if hfg, hbg, hstyle, ok := hl(x); ok {
+				fg, bg, style = hfg, hbg, hstyle
+			}
+		}
+		setCell(x0+x, y, ch, fg, bg, style)
+	}
+}
+
 // diff compares the new grid against the previous one and returns the frame.
 func (c *frameDiff) diff(grid []protocol.Cell, forceFull bool, frame protocol.Frame) protocol.Frame {
 	cols, rows := frame.Cols, frame.Rows

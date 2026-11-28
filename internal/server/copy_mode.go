@@ -745,36 +745,6 @@ func (s *Server) handleCopyModeInput(c *clientConn, data []byte) {
 // overlay rendering
 // ---------------------------------------------------------------------------
 
-// blitSnapshotLine writes one scrollback line into a screen row starting at
-// column x0. Scrollback lines live in terminal columns: a double-width rune
-// owns two cells and a zero-rune placeholder marks its blank second half, so
-// buffer columns map 1:1 onto screen columns and the pane caret, mouse
-// coordinates, and selection columns all agree. hl may be nil; when it reports
-// a hit for a column, the cell is drawn with the returned style (copy mode
-// uses this for the selection and cursor).
-func blitSnapshotLine(setCell helpSetCell, line copyLine, x0, y, width int, hl func(col int) (fg, bg int32, style uint8, ok bool), mapColor func(int32, bool) int32) {
-	if mapColor == nil {
-		mapColor = func(c int32, _ bool) int32 { return c }
-	}
-	for x := 0; x < width; x++ {
-		cell := blankCopyCell()
-		if x < len(line.cells) {
-			cell = line.cells[x]
-		}
-		ch := cell.Ch
-		if ch == 0 {
-			ch = ' '
-		}
-		fg, bg, style := mapColor(cell.FG, true), mapColor(cell.BG, false), cell.Style
-		if hl != nil {
-			if hfg, hbg, hstyle, ok := hl(x); ok {
-				fg, bg, style = hfg, hbg, hstyle
-			}
-		}
-		setCell(x0+x, y, ch, fg, bg, style)
-	}
-}
-
 // copyModeCovers reports whether this client's open copy view replaces the
 // given pane's cells, so the pane's live caret must stay hidden.
 func (c *compositor) copyModeCovers(paneID int) bool {
