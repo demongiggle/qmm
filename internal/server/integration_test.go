@@ -1059,11 +1059,24 @@ func TestLargeTerminalPasteIntoSinglePane(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Frames after the first are deltas against the same screen, including
+	// cells left in place when the shell scrolls after the paste.
+	var screen screenState
+	waitForText := func(marker string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(screen.apply(c.recvFrame()), marker) {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %q", marker)
+	}
 	if err := c.conn.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	send(`printf 'PASTE-%s\n' READY; cat > "$QMM_TEST_OUTPUT"; printf 'PASTE-%s\n' SAVED` + "\r")
-	c.waitForScreen(func(screen string) bool { return strings.Contains(screen, "PASTE-READY") })
+	waitForText("PASTE-READY")
 
 	// Terminal paste reaches the server as key events, including Return
 	// for each line break. Number the lines so the file comparison checks order.
@@ -1077,7 +1090,7 @@ func TestLargeTerminalPasteIntoSinglePane(t *testing.T) {
 		send("\r")
 	}
 	send("\x04") // EOF at the start of a line finishes cat.
-	c.waitForScreen(func(screen string) bool { return strings.Contains(screen, "PASTE-SAVED") })
+	waitForText("PASTE-SAVED")
 	got, err := os.ReadFile(output)
 	if err != nil {
 		t.Fatal(err)
@@ -1086,5 +1099,5 @@ func TestLargeTerminalPasteIntoSinglePane(t *testing.T) {
 		t.Fatalf("pasted file differs from the input (got %d bytes, want %d)", len(got), want.Len())
 	}
 	send(`printf 'STILL-%s\n' ATTACHED` + "\r")
-	c.waitForScreen(func(screen string) bool { return strings.Contains(screen, "STILL-ATTACHED") })
+	waitForText("STILL-ATTACHED")
 }
