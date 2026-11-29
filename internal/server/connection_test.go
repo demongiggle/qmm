@@ -1,8 +1,6 @@
 package server
 
 import (
-	"errors"
-	"io"
 	"net"
 	"slices"
 	"testing"
@@ -189,26 +187,60 @@ func TestConnectionReaderAndWriterDisconnectRemoveClientOnce(t *testing.T) {
 	}
 }
 
-func TestConnectionDropsClientWhenInputQueueIsFull(t *testing.T) {
+func TestConnectionDeliversPasteInOrderWhenInputQueueIsFull(t *testing.T) {
 	s := newConnectionTestServer(1)
 	c, peer, _ := attachPipeClient(t, s, 80, 24)
-	first := protocol.Input{Data: []byte("keep")}
-	if err := peer.codec.Send(first); err != nil {
+	// The terminal client forwards pasted text one key event at a time.
+	// Pause the event loop until the reader has received the second key.
+	for _, key := range []string{"a", "界"} {
+		if err := peer.codec.Send(protocol.Input{Data: []byte(key)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Leave the queue occupied while the reader tries to deliver the next key.
+	select {
+	case <-s.deadConns:
+		t.Fatal("reader disconnected while the event loop was busy")
+	case <-time.After(50 * time.Millisecond):
+	}
+	for _, key := range []string{"a", "界"} {
+		select {
+		case in := <-s.msgs:
+			input, ok := in.msg.(protocol.Input)
+			if in.cli != c || !ok || string(input.Data) != key {
+				t.Fatalf("received %#v, want key %q from the attached client", in, key)
+			}
+		case <-s.deadConns:
+			t.Fatal("paste disconnected the client")
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for key %q", key)
+		}
+	}
+	sendPipeClientMessage(t, s, c, peer, protocol.ActionFocus{X: 42, Y: 2})
+	if frame := peer.recvFrame(); len(frame.Panes) != 2 || !frame.Panes[1].Active {
+		t.Fatal("client could not focus the other pane after the paste")
+	}
+}
+
+func TestConnectionReaderStopsWhenDetachedWhileWaitingForQueueSpace(t *testing.T) {
+	s := newConnectionTestServer(0)
+	server, peer := net.Pipe()
+	defer server.Close()
+	defer peer.Close()
+	c := &clientConn{codec: protocol.NewCodec(server), done: make(chan struct{})}
+	stopped := make(chan struct{})
+	go func() {
+		s.readLoop(c)
+		close(stopped)
+	}()
+
+	if err := peer.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if err := peer.codec.Send(protocol.Input{Data: []byte("overflow")}); err != nil {
+	if err := protocol.NewCodec(peer).Send(protocol.Input{Data: []byte("x")}); err != nil {
 		t.Fatal(err)
 	}
-	if got := waitConnectionEvent(t, s.deadConns); got != c {
-		t.Fatal("the overflowing client did not report disconnection")
-	}
-	in := waitConnectionEvent(t, s.msgs)
-	input, ok := in.msg.(protocol.Input)
-	if in.cli != c || !ok || !slices.Equal(input.Data, first.Data) {
-		t.Fatalf("message in the full queue = %#v, want the original input", in.msg)
-	}
-	s.removeClient(c)
-	if _, err := peer.codec.Recv(); !errors.Is(err, io.EOF) {
-		t.Fatalf("reading the dropped connection returned %v, want EOF", err)
-	}
+	// Nothing consumes s.msgs. Detaching must release the reader on its own.
+	close(c.done)
+	waitConnectionEvent(t, stopped)
 }
