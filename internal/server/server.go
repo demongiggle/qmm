@@ -308,16 +308,17 @@ func (s *Server) registerClient(c *clientConn) {
 }
 
 func (s *Server) readLoop(c *clientConn) {
-	defer func() { s.deadConns <- c }()
 	for {
 		msg, err := c.codec.Recv()
 		if err != nil {
+			s.deadConns <- c
 			return
 		}
+		// A terminal paste arrives as a burst of key events. Let this reader
+		// wait for queue space so the client can resume in order.
 		select {
 		case s.msgs <- clientMsg{c, msg}:
-		default:
-			// The event loop is backed up; drop the client rather than block PTY flow.
+		case <-c.done:
 			return
 		}
 	}

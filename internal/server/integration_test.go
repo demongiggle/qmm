@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -1038,4 +1039,65 @@ func hasCell(f protocol.Frame, col, row int, ch rune) bool {
 	}
 	// In a full frame every cell is present; a miss means it does not match.
 	return false
+}
+
+func TestLargeTerminalPasteIntoSinglePane(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SHELL", "/bin/sh")
+	config := filepath.Join(dir, "config.toml")
+	t.Setenv("QMM_CONFIG", config)
+	output := filepath.Join(dir, "pasted.txt")
+	t.Setenv("QMM_TEST_OUTPUT", output)
+	sock, stopped := startConfigServer(t, config)
+	c := dial(t, sock, 80, 24)
+	defer c.conn.Close()
+	defer shutdownConfigServer(t, c, stopped)
+
+	send := func(keys string) {
+		t.Helper()
+		if err := c.codec.Send(protocol.Input{Data: []byte(keys)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Frames after the first are deltas against the same screen, including
+	// cells left in place when the shell scrolls after the paste.
+	var screen screenState
+	waitForText := func(marker string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(screen.apply(c.recvFrame()), marker) {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %q", marker)
+	}
+	if err := c.conn.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	send(`printf 'PASTE-%s\n' READY; cat > "$QMM_TEST_OUTPUT"; printf 'PASTE-%s\n' SAVED` + "\r")
+	waitForText("PASTE-READY")
+
+	// Terminal paste reaches the server as key events, including Return
+	// for each line break. Number the lines so the file comparison checks order.
+	var want strings.Builder
+	for i := range 256 {
+		line := fmt.Sprintf("line %03d: pasted text 界", i)
+		want.WriteString(line + "\n")
+		for _, r := range line {
+			send(string(r))
+		}
+		send("\r")
+	}
+	send("\x04") // EOF at the start of a line finishes cat.
+	waitForText("PASTE-SAVED")
+	got, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want.String() {
+		t.Fatalf("pasted file differs from the input (got %d bytes, want %d)", len(got), want.Len())
+	}
+	send(`printf 'STILL-%s\n' ATTACHED` + "\r")
+	waitForText("STILL-ATTACHED")
 }
