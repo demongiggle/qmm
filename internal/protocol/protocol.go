@@ -163,6 +163,31 @@ type ActionSelectUpdate struct {
 	X, Y int
 }
 
+// Sentinel target window values for pane-move actions.
+const (
+	// MoveTargetNone indicates no drop target is currently hovered.
+	MoveTargetNone = -2
+	// MoveTargetNew indicates a drop target that creates a new window.
+	MoveTargetNew = -1
+)
+
+// ActionMovePanePreview updates the per-client preview of dragging PaneID onto
+// TargetWindow (an existing window index, MoveTargetNew, or MoveTargetNone).
+type ActionMovePanePreview struct {
+	PaneID       int
+	TargetWindow int
+}
+
+// ActionMovePaneCommit drops PaneID into TargetWindow, mutating the session.
+type ActionMovePaneCommit struct {
+	PaneID       int
+	TargetWindow int
+}
+
+// ActionMovePaneCancel aborts an in-progress mouse pane-move preview without
+// modifying the session.
+type ActionMovePaneCancel struct{}
+
 // ---------------------------------------------------------------------------
 // server -> client messages
 // ---------------------------------------------------------------------------
@@ -291,6 +316,9 @@ func init() {
 	gob.Register(ActionWheel{})
 	gob.Register(ActionSelectStart{})
 	gob.Register(ActionSelectUpdate{})
+	gob.Register(ActionMovePanePreview{})
+	gob.Register(ActionMovePaneCommit{})
+	gob.Register(ActionMovePaneCancel{})
 
 	gob.Register(Welcome{})
 	gob.Register(Frame{})
@@ -377,6 +405,16 @@ func derefMessage(msg interface{}) interface{} {
 	case *ActionDragEnd:
 		return *m
 	case *ActionWheel:
+		return *m
+	case *ActionSelectStart:
+		return *m
+	case *ActionSelectUpdate:
+		return *m
+	case *ActionMovePanePreview:
+		return *m
+	case *ActionMovePaneCommit:
+		return *m
+	case *ActionMovePaneCancel:
 		return *m
 	case *Welcome:
 		return *m

@@ -180,6 +180,7 @@ Your shells, windows, and layout are still there.
 | `Ctrl-a` `0`–`9` | Switch to window number (two digits wait briefly) |
 | `Ctrl-a` `o` | Cycle to next pane |
 | `Ctrl-a` `q` | Show pane numbers / jump to pane |
+| `Ctrl-a` `m` | Move active pane to another window (preview with `←`/`→`, `c` new, `Enter` confirm) |
 | `Ctrl-a` `s` | Open categorized settings |
 | `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
 | `Ctrl-a` `x` | Close current pane |
@@ -400,8 +401,10 @@ from a live pane and wheel-down at the bottom closes it.
 
 Click a pane to focus it; double-click a pane to float it above the split as a
 centered zoom overlay, or double-click the floating pane to restore the
-layout. Click a window name in the status bar to switch windows, and drag a
-border between panes to resize live. Scrolling the wheel enters copy mode and
+layout. Click a window name in the status bar to switch windows, drag a
+border between panes to resize live, or drag from a pane down onto another
+window's tab on the status bar to preview and move that pane into the target
+window (release off the tabs to cancel). Scrolling the wheel enters copy mode and
 moves through the active pane's scrollback; see
 [Scrollback and vim-style copy mode](#scrollback-and-vim-style-copy-mode).
 If help, settings, or pane numbers are open, a wheel event dismisses that

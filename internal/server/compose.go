@@ -166,7 +166,72 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 	var activeRect layout.Rect
 	var haveActive bool
 
-	if w != nil {
+	if previewTree, previewPaneID, previewing := c.paneMovePreview(s, area); previewing {
+		rects := previewTree.Compute(area)
+		borders := previewTree.Borders(area)
+
+		previewIDs := previewTree.Panes()
+		sort.Ints(previewIDs)
+		previewNumbers := make(map[int]int, len(previewIDs))
+		for n, id := range previewIDs {
+			previewNumbers[id] = n
+		}
+
+		for id, r := range rects {
+			p := s.panes[id]
+			if p == nil {
+				continue
+			}
+			blitPane(setPaneCell, p, r, c.chrome.mapColor)
+			if id == previewPaneID {
+				activeRect, haveActive = r, true
+			}
+			frame.Panes = append(frame.Panes, protocol.PaneRect{
+				ID: id, Number: previewNumbers[id], X: r.X, Y: r.Y, W: r.W, H: r.H,
+				Active: id == previewPaneID,
+			})
+		}
+		frame.CursorVisible = false
+
+		marks = map[int]uint8{}
+		for _, b := range borders {
+			for i := 0; i < b.Len; i++ {
+				x, y := b.X, b.Y+i
+				if !b.Vertical {
+					x, y = b.X+i, b.Y
+				}
+				if x < 0 || y < 0 || x >= cols || y >= area.H {
+					continue
+				}
+				idx := y*cols + x
+				if b.Vertical {
+					marks[idx] |= 1
+				} else {
+					marks[idx] |= 2
+				}
+			}
+		}
+		for idx, m := range marks {
+			var ch rune
+			switch m {
+			case 1:
+				ch = '│'
+			case 2:
+				ch = '─'
+			default:
+				ch = '┼'
+			}
+			x, y := idx%cols, idx/cols
+			color := c.chrome.border
+			if haveActive && borderTouchesRect(x, y, m, activeRect) {
+				color = activeColor
+			}
+			setCell(x, y, ch, color, c.chrome.background, 0)
+		}
+		if haveActive {
+			drawMovePaneBanner(setCell, activeRect, movePaneTargetLabel(s, c.paneMove.targetWindow), c.chrome.activeFG, activeColor)
+		}
+	} else if w != nil {
 		geometry := v.frameGeometry(w, area)
 		rects := geometry.splitRects()
 		borders := geometry.tree.Borders(area)
@@ -337,6 +402,11 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 			col++ // separator gap before window tabs
 		}
 	}
+	mv := c.paneMove
+	if mv != nil && (c.configWarningOpen || c.confirmOpen || c.menu != menuNone || c.displayPanesOpen) {
+		mv = nil
+	}
+	mvHasTarget := mv != nil && mv.hasTarget
 	for _, idx := range s.sortedWindowIndices() {
 		ww := s.windows[idx]
 		label := fmt.Sprintf(" %d:%s", idx, ww.name)
@@ -354,10 +424,18 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 			runes = []rune(truncated)
 		}
 		start := col
+		isMoveTarget := mvHasTarget && idx == mv.targetWindow
 		for _, r := range runes {
 			fg, bg := bar.fg, bar.bg
 			var st uint8
-			if isActive {
+			switch {
+			case isMoveTarget:
+				fg, bg = c.chrome.activeFG, activeColor
+				st = protocol.StyleBold
+			case isActive && mvHasTarget:
+				fg, bg = bar.accent, bar.bg
+				st = protocol.StyleBold
+			case isActive:
 				fg, bg = c.chrome.activeFG, activeColor
 				st = protocol.StyleBold
 			}
@@ -369,6 +447,9 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 		if col >= cols-reserve {
 			break
 		}
+	}
+	if mv != nil {
+		drawMovePaneStatusHint(frame, setCell, cols, rows, mv, s, showClock, c.chrome.paneNumber)
 	}
 	if showClock {
 		clock := time.Now().Format("15:04:05")

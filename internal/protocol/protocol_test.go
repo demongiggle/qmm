@@ -29,6 +29,12 @@ func TestRoundTrip(t *testing.T) {
 		ActionDragUpdate{Splitter: 7, Delta: -2},
 		ActionDragEnd{Splitter: 7},
 		ActionWheel{Delta: -3},
+		ActionSelectStart{X: 4, Y: 5},
+		ActionSelectUpdate{X: 10, Y: 6},
+		ActionMovePanePreview{PaneID: 3, TargetWindow: 1},
+		ActionMovePanePreview{PaneID: 3, TargetWindow: MoveTargetNone},
+		ActionMovePaneCommit{PaneID: 3, TargetWindow: MoveTargetNew},
+		ActionMovePaneCancel{},
 		Welcome{Cols: 120, Rows: 40},
 		Frame{
 			Full: true, Cols: 2, Rows: 1,

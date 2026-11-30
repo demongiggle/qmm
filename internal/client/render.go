@@ -69,11 +69,17 @@ type attach struct {
 	// Text-selection gesture: armed on a press inside a pane, promoted to
 	// selecting once the pointer leaves the press cell. While selecting,
 	// splitter-drag handling is bypassed and motion events stream
-	// ActionSelectStart/ActionSelectUpdate to the server.
+	// ActionSelectStart/ActionSelectUpdate to the server. Dragging onto a
+	// non-active status-bar tab promotes the gesture into a pane move.
 	selectArmed   bool
 	selecting     bool
 	selectAnchorX int
 	selectAnchorY int
+	selectPaneID  int
+
+	movingPane    bool
+	movePaneID    int
+	moveTargetWin int
 
 	pendingClick paneClick
 	lastClick    paneClick
@@ -362,6 +368,24 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 	// drag is active, clamp the pointer into the frame so the selection
 	// can extend to the edge instead of being dropped.
 	if a.frameCols > 0 && a.frameRows > 0 && (x >= a.frameCols || y >= a.frameRows) {
+		if a.movingPane {
+			if ev.Buttons()&tcell.ButtonPrimary != 0 {
+				if a.moveTargetWin != protocol.MoveTargetNone {
+					a.moveTargetWin = protocol.MoveTargetNone
+					_ = a.codec.Send(protocol.ActionMovePanePreview{PaneID: a.movePaneID, TargetWindow: protocol.MoveTargetNone})
+				}
+				return
+			}
+			a.clearClicks()
+			a.mouseDown = false
+			a.selectArmed = false
+			a.selecting = false
+			a.movingPane = false
+			a.movePaneID = 0
+			a.moveTargetWin = protocol.MoveTargetNone
+			_ = a.codec.Send(protocol.ActionMovePaneCancel{})
+			return
+		}
 		if a.selecting && ev.Buttons()&tcell.ButtonPrimary != 0 {
 			cx, cy := x, y
 			if cx < 0 {
@@ -402,6 +426,9 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 		a.mouseDown = true
 		a.selectArmed = false
 		a.selecting = false
+		a.movingPane = false
+		a.movePaneID = 0
+		a.moveTargetWin = protocol.MoveTargetNone
 		pane, onPane := a.paneAt(x, y)
 		if onPane && a.isDoubleClick(x, y, pane.ID) {
 			a.clearClicks()
@@ -416,12 +443,35 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 		}
 		a.selectArmed = true
 		a.selectAnchorX, a.selectAnchorY = x, y
+		a.selectPaneID = pane.ID
 		a.pendingClick = paneClick{x: x, y: y, paneID: pane.ID, at: time.Now()}
+	case pressed && a.mouseDown && a.movingPane:
+		// Pane-move drag in progress: track hovered target tab.
+		target := protocol.MoveTargetNone
+		if tab, ok := a.tabAt(x, y); ok && !tab.Active {
+			target = tab.Index
+		}
+		if target != a.moveTargetWin {
+			a.moveTargetWin = target
+			debugLog("move pane preview pane=%d target=%d", a.movePaneID, target)
+			_ = a.codec.Send(protocol.ActionMovePanePreview{PaneID: a.movePaneID, TargetWindow: target})
+		}
+		return
 	case pressed && a.mouseDown && a.selecting:
+		// Dragging from a pane onto a non-active status-bar tab switches from
+		// text selection to a live pane-move preview.
+		if tab, ok := a.tabAt(x, y); ok && !tab.Active {
+			a.startPaneMove(tab.Index)
+			return
+		}
 		// Selection drag in progress: extend it.
 		_ = a.codec.Send(protocol.ActionSelectUpdate{X: x, Y: y})
 		return
 	case pressed && a.mouseDown && a.selectArmed:
+		if tab, ok := a.tabAt(x, y); ok && !tab.Active {
+			a.startPaneMove(tab.Index)
+			return
+		}
 		// A press inside a pane becomes a selection once the pointer
 		// leaves the cell the press started in; until then it is a click.
 		if x == a.selectAnchorX && y == a.selectAnchorY {
@@ -451,7 +501,24 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 		a.mouseDown = false
 		a.selectArmed = false
 		a.selecting = false
-		if a.dragging {
+		if a.movingPane {
+			target := protocol.MoveTargetNone
+			if tab, ok := a.tabAt(x, y); ok && !tab.Active {
+				target = tab.Index
+			}
+			paneID := a.movePaneID
+			a.movingPane = false
+			a.movePaneID = 0
+			a.moveTargetWin = protocol.MoveTargetNone
+			a.clearClicks()
+			if target >= 0 || target == protocol.MoveTargetNew {
+				debugLog("move pane commit pane=%d target=%d", paneID, target)
+				_ = a.codec.Send(protocol.ActionMovePaneCommit{PaneID: paneID, TargetWindow: target})
+			} else {
+				debugLog("move pane cancel pane=%d", paneID)
+				_ = a.codec.Send(protocol.ActionMovePaneCancel{})
+			}
+		} else if a.dragging {
 			_ = a.codec.Send(protocol.ActionDragEnd{Splitter: a.dragID})
 			a.dragging = false
 			a.clearClicks()
@@ -461,6 +528,29 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 			a.pendingClick = paneClick{}
 		}
 	}
+}
+
+func (a *attach) startPaneMove(targetWindow int) {
+	a.selectArmed = false
+	a.selecting = false
+	a.movingPane = true
+	a.movePaneID = a.selectPaneID
+	a.moveTargetWin = targetWindow
+	a.clearClicks()
+	debugLog("move pane preview pane=%d target=%d", a.movePaneID, targetWindow)
+	_ = a.codec.Send(protocol.ActionMovePanePreview{PaneID: a.movePaneID, TargetWindow: targetWindow})
+}
+
+func (a *attach) tabAt(x, y int) (protocol.Tab, bool) {
+	if y != a.statusRow() {
+		return protocol.Tab{}, false
+	}
+	for _, tab := range a.frame.Tabs {
+		if x >= tab.Start && x < tab.End {
+			return tab, true
+		}
+	}
+	return protocol.Tab{}, false
 }
 
 func (a *attach) clearClicks() {

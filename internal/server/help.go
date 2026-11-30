@@ -31,6 +31,7 @@ var helpSections = []helpSection{
 			{"C-a -", "Split top/bottom"},
 			{"C-a o", "Next pane"},
 			{"C-a q", "Show pane numbers / jump"},
+			{"C-a m", "Move pane to window"},
 			{"C-a x", "Close pane"},
 		},
 	},
@@ -77,6 +78,7 @@ var helpSections = []helpSection{
 			{"Double-click", "Zoom / restore"},
 			{"Tab click", "Switch window"},
 			{"Drag", "Divider resize / text select"},
+			{"Drag to tab", "Move pane to window"},
 		},
 	},
 }
@@ -337,9 +339,6 @@ func buildHelpView(cols, rows, top int) helpView {
 	// narrow or short terminals. Sections are never split across columns.
 	maxColumns := min(2, max(1, (innerWidth+2)/30))
 	for n := maxColumns; n >= 2; n-- {
-		if total > n*contentRows {
-			continue
-		}
 		if columns, ok := packHelpBlocks(blocks, n, contentRows); ok {
 			return helpView{
 				columns:     columns,

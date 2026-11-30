@@ -108,6 +108,12 @@ func (s *Server) handleAction(c *clientConn, action any) {
 		s.handleSelectStart(c, msg.X, msg.Y)
 	case protocol.ActionSelectUpdate:
 		s.handleSelectUpdate(c, msg.X, msg.Y)
+	case protocol.ActionMovePanePreview:
+		s.handleMovePanePreview(c, msg.PaneID, msg.TargetWindow)
+	case protocol.ActionMovePaneCommit:
+		s.handleMovePaneCommit(c, msg.PaneID, msg.TargetWindow)
+	case protocol.ActionMovePaneCancel:
+		s.handleMovePaneCancel(c)
 	case sessionListResult:
 		s.handleSessionListResult(c, msg)
 	}
@@ -416,6 +422,8 @@ var prefixBindings = []prefixBinding{
 		s.openShutdownConfirm(c)
 	}),
 	prefixBind("o", func(s *Server, c *clientConn) { s.cyclePane() }),
+	// Move the active pane to another window with live target preview.
+	prefixBind("m", func(s *Server, c *clientConn) { s.openMovePane(c) }),
 	// tmux-style display-panes: number every pane, then accept the number.
 	prefixBind("q", func(s *Server, c *clientConn) { s.openDisplayPanes(c) }),
 	// tmux-style copy mode: prefix+[ enters a vim-keyed scrollback view;

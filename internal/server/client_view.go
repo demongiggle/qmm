@@ -16,6 +16,9 @@ type clientView struct {
 	// Border-drag state (client-initiated).
 	drag *splitterDrag
 
+	// Pane-move preview state (client-initiated via prefix+m or mouse drag).
+	paneMove *paneMoveState
+
 	// Shutdown confirmation is local to the client that pressed prefix+&.
 	confirmOpen bool
 
