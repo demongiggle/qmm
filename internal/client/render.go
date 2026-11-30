@@ -556,14 +556,17 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 			}
 		} else if a.tabArmed || a.tabDragging {
 			onStatusRow := y == a.statusRow() && x >= 0 && (a.frameCols == 0 || x < a.frameCols)
-			if a.tabDragging && onStatusRow {
-				debugLog("window drag end slot=%d at %d,%d", a.tabSlot, x, y)
-				_ = a.codec.Send(protocol.ActionWindowDragEnd{Slot: a.tabSlot})
+			if a.tabDragging {
+				if onStatusRow {
+					a.tabSlot = tabDropSlot(x, a.frame.Tabs)
+					debugLog("window drag end slot=%d at %d,%d", a.tabSlot, x, y)
+					_ = a.codec.Send(protocol.ActionWindowDragEnd{Slot: a.tabSlot})
+				} else {
+					_ = a.codec.Send(protocol.ActionWindowDragCancel{})
+				}
 			} else if a.releaseInsideTab(x, y) {
 				debugLog("status tab click index=%d", a.tabIndex)
 				_ = a.codec.Send(protocol.ActionSelectWindow{Index: a.tabIndex})
-			} else {
-				_ = a.codec.Send(protocol.ActionWindowDragCancel{})
 			}
 			a.clearTabPress()
 			a.clearClicks()

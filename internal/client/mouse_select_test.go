@@ -97,6 +97,33 @@ func TestDragOnStatusBarReordersAndDoesNotSelect(t *testing.T) {
 	f.expectNoMessage(30 * time.Millisecond)
 }
 
+func TestStatusBarDragEndUsesReleasePosition(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrame(80, 24))
+
+	f.press(2, 23)
+	f.expectNoMessage(30 * time.Millisecond)
+	f.dragTo(10, 23) // start with the slot at the left half of tab 3
+	if msg, ok := f.nextAction().(protocol.ActionWindowDragStart); !ok || msg.Slot != 1 {
+		t.Fatalf("drag start = %#v, want ActionWindowDragStart{Slot:1}", msg)
+	}
+	// Release over the right half of tab 3 without an intervening motion
+	// event; the drop boundary must come from the release position.
+	f.release(13, 23)
+	if msg, ok := f.nextAction().(protocol.ActionWindowDragEnd); !ok || msg.Slot != 2 {
+		t.Fatalf("drag end = %#v, want ActionWindowDragEnd{Slot:2}", msg)
+	}
+	f.expectNoMessage(30 * time.Millisecond)
+}
+
+func TestPlainTabReleaseOffTabSendsNothing(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrame(80, 24))
+
+	f.press(2, 23) // tab 0
+	f.expectNoMessage(30 * time.Millisecond)
+	f.release(10, 23) // another tab, but no drag was promoted
+	f.expectNoMessage(30 * time.Millisecond)
+}
+
 func TestStatusBarDragLeavingRowCancels(t *testing.T) {
 	f := newMouseFixture(t, 80, 24, testFrame(80, 24))
 
