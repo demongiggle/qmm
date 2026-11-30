@@ -45,7 +45,9 @@ func TestPrefixQuestionOpensStyledHelp(t *testing.T) {
 		"C-a ?", "Show this help", "Esc/q close",
 		"C-a L", "Saved layouts",
 		"C-a z", "Floating zoom",
+		"C-a S-←/→", "Move left/right",
 		"Double-click", "Zoom / restore",
+		"Tab drag", "Reorder windows",
 		"C-a &", "Kill session (y/n)",
 		"C-a |", "Split left/right", "C-a -", "Split top/bottom",
 	} {

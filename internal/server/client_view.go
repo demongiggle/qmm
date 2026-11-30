@@ -19,6 +19,10 @@ type clientView struct {
 	// Pane-move preview state (client-initiated via prefix+m or mouse drag).
 	paneMove *paneMoveState
 
+	// Status-bar tab drag: the source window stays in place until release;
+	// only this client's insertion marker moves.
+	windowDrag *windowTabDrag
+
 	// Shutdown confirmation is local to the client that pressed prefix+&.
 	confirmOpen bool
 

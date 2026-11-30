@@ -140,6 +140,27 @@ type ActionDragEnd struct {
 	Splitter int
 }
 
+// ActionWindowDragStart begins a status-bar tab drag. Index identifies the
+// source window in the client's current frame; Slot is the initial insertion
+// boundary in the visible tab order.
+type ActionWindowDragStart struct {
+	Index int
+	Slot  int
+}
+
+// ActionWindowDragUpdate moves the insertion marker to Slot.
+type ActionWindowDragUpdate struct {
+	Slot int
+}
+
+// ActionWindowDragEnd commits the tab drag at Slot.
+type ActionWindowDragEnd struct {
+	Slot int
+}
+
+// ActionWindowDragCancel abandons a tab drag without changing the order.
+type ActionWindowDragCancel struct{}
+
 // ActionWheel reports a mouse wheel step. Delta is negative for wheel-up
 // (towards older scrollback) and positive for wheel-down. The server uses it
 // to scroll copy mode, or to enter copy mode on the first wheel-up.
@@ -313,6 +334,10 @@ func init() {
 	gob.Register(ActionDragStart{})
 	gob.Register(ActionDragUpdate{})
 	gob.Register(ActionDragEnd{})
+	gob.Register(ActionWindowDragStart{})
+	gob.Register(ActionWindowDragUpdate{})
+	gob.Register(ActionWindowDragEnd{})
+	gob.Register(ActionWindowDragCancel{})
 	gob.Register(ActionWheel{})
 	gob.Register(ActionSelectStart{})
 	gob.Register(ActionSelectUpdate{})
@@ -403,6 +428,14 @@ func derefMessage(msg interface{}) interface{} {
 	case *ActionDragUpdate:
 		return *m
 	case *ActionDragEnd:
+		return *m
+	case *ActionWindowDragStart:
+		return *m
+	case *ActionWindowDragUpdate:
+		return *m
+	case *ActionWindowDragEnd:
+		return *m
+	case *ActionWindowDragCancel:
 		return *m
 	case *ActionWheel:
 		return *m

@@ -398,7 +398,9 @@ func (s *Server) copyModeConsumesAction(c *clientConn, action any) bool {
 		if !c.copyMode.covers(msg.X, msg.Y) {
 			s.closeCopyMode(c)
 		}
-	case protocol.ActionSelectWindow, protocol.ActionDragStart, protocol.ActionTogglePaneZoom:
+	case protocol.ActionSelectWindow, protocol.ActionDragStart, protocol.ActionTogglePaneZoom,
+		protocol.ActionWindowDragStart, protocol.ActionWindowDragUpdate,
+		protocol.ActionWindowDragEnd, protocol.ActionWindowDragCancel:
 		s.closeCopyMode(c)
 	default:
 		return true

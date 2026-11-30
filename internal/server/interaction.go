@@ -5,7 +5,9 @@ import "github.com/demongiggle/qmm/internal/protocol"
 // cancelInterruptedGestures runs even for resize, detach and shutdown.
 func (s *Server) cancelInterruptedGestures(c *clientConn, msg any) {
 	s.cancelInterruptedDrag(c, msg)
+	s.cancelInterruptedDrag(c, msg)
 	s.cancelInterruptedPaneMove(c, msg)
+	s.cancelInterruptedWindowDrag(c, msg)
 	// A mouse selection is not modal: only the messages that extend it (drag
 	// updates, wheel steps, and the input that may carry the copy key) keep it
 	// alive. Anything else — focus, window switch, split, resize, detach —

@@ -451,12 +451,40 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	if mv != nil {
 		drawMovePaneStatusHint(frame, setCell, cols, rows, mv, s, showClock, c.chrome.paneNumber)
 	}
+	if c.windowDrag != nil && c.menu == menuNone && !c.confirmOpen && !c.configWarningOpen && !c.displayPanesOpen {
+		if marker, ok := windowDragMarkerX(c.windowDrag.slot, frame.Tabs, cols, reserve); ok {
+			setCell(marker, sbY, '│', activeColor, bar.bg, protocol.StyleBold)
+		}
+	}
 	if showClock {
 		clock := time.Now().Format("15:04:05")
 		for i, r := range []rune(clock) {
 			setCell(cols-len(clock)+i, sbY, r, bar.fg, bar.bg, 0)
 		}
 	}
+}
+
+// windowDragMarkerX places the tab-drag marker in a one-cell separator gap.
+// Tabs keep their original hit zones until the drop commits.
+func windowDragMarkerX(slot int, tabs []protocol.Tab, cols, reserve int) (int, bool) {
+	if len(tabs) == 0 {
+		return 0, false
+	}
+	slot = max(0, min(slot, len(tabs)))
+	limit := cols - reserve - 1
+	if limit < 0 {
+		return 0, false
+	}
+	if slot == 0 {
+		x := tabs[0].Start - 1
+		return x, x >= 0 && x <= limit
+	}
+	if slot >= len(tabs) {
+		x := tabs[len(tabs)-1].End
+		return x, x <= limit
+	}
+	x := tabs[slot].Start - 1
+	return x, x >= tabs[slot-1].End && x <= limit
 }
 
 func boxChar(x, x0, x1 int, left, mid, right rune) rune {

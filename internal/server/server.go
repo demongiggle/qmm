@@ -454,6 +454,10 @@ func (s *Server) broadcast() {
 	var rects map[int]layout.Rect
 	w := s.activeWindow()
 	for c := range s.clients {
+		if c.windowDrag != nil && !s.sess.hasWindow(c.windowDrag.source) {
+			c.windowDrag = nil
+			c.forceFull = true
+		}
 		if c.drag != nil && c.drag.window != w {
 			c.drag = nil
 		}

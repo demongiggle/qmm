@@ -42,6 +42,7 @@ var helpSections = []helpSection{
 			{"C-a 0-9", "Go to window number"},
 			{"C-a n / p", "Next / previous"},
 			{"C-a l", "Last window"},
+			{"C-a S-←/→", "Move left/right"},
 		},
 	},
 	{
@@ -76,7 +77,7 @@ var helpSections = []helpSection{
 		Items: []helpItem{
 			{"Click", "Focus pane"},
 			{"Double-click", "Zoom / restore"},
-			{"Tab click", "Switch window"},
+			{"Tab drag", "Reorder windows / switch"},
 			{"Drag", "Divider resize / text select"},
 			{"Drag to tab", "Move pane to window"},
 		},
@@ -328,10 +329,6 @@ func flattenHelpBlocks(blocks [][]helpLine) []helpLine {
 
 func buildHelpView(cols, rows, top int) helpView {
 	blocks := helpBlocks()
-	total := 0
-	for _, block := range blocks {
-		total += len(block)
-	}
 	contentRows := helpContentRows(cols, rows)
 	innerWidth := helpInnerWidth(cols, rows)
 
@@ -340,10 +337,14 @@ func buildHelpView(cols, rows, top int) helpView {
 	maxColumns := min(2, max(1, (innerWidth+2)/30))
 	for n := maxColumns; n >= 2; n-- {
 		if columns, ok := packHelpBlocks(blocks, n, contentRows); ok {
+			lineCount := 0
+			for _, block := range blocks {
+				lineCount += len(block)
+			}
 			return helpView{
 				columns:     columns,
 				contentRows: contentRows,
-				lineCount:   total,
+				lineCount:   lineCount,
 			}
 		}
 	}

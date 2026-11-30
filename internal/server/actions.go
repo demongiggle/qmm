@@ -102,6 +102,14 @@ func (s *Server) handleAction(c *clientConn, action any) {
 		s.dragUpdate(c, msg.Splitter, msg.Delta)
 	case protocol.ActionDragEnd:
 		s.dragEnd(c, msg.Splitter)
+	case protocol.ActionWindowDragStart:
+		s.windowDragStart(c, msg.Index, msg.Slot)
+	case protocol.ActionWindowDragUpdate:
+		s.windowDragUpdate(c, msg.Slot)
+	case protocol.ActionWindowDragEnd:
+		s.windowDragEnd(c, msg.Slot)
+	case protocol.ActionWindowDragCancel:
+		s.windowDragCancel(c)
 	case protocol.ActionWheel:
 		s.handleWheel(c, msg.Delta)
 	case protocol.ActionSelectStart:
@@ -450,6 +458,13 @@ var prefixBindings = []prefixBinding{
 	repeatableResizeBind("\x1b[5B", protocol.DirDown),
 	repeatableResizeBind("\x1b[5C", protocol.DirRight),
 	repeatableResizeBind("\x1b[5D", protocol.DirLeft),
+	// Shift-arrows move the active window one slot. Accept the standard xterm
+	// modified form and the common rxvt-style variant. These are deliberately
+	// not repeatable: plain Shift-arrows must remain pane input.
+	prefixBind("\x1b[1;2D", func(s *Server, _ *clientConn) { s.moveActiveWindow(-1) }),
+	prefixBind("\x1b[1;2C", func(s *Server, _ *clientConn) { s.moveActiveWindow(1) }),
+	prefixBind("\x1b[2D", func(s *Server, _ *clientConn) { s.moveActiveWindow(-1) }),
+	prefixBind("\x1b[2C", func(s *Server, _ *clientConn) { s.moveActiveWindow(1) }),
 }
 
 // Digits jump to a window by its status-bar number. When the digit could start

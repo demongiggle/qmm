@@ -60,6 +60,8 @@ func TestEncodeKey(t *testing.T) {
 		{"backtab", key(0, tcell.KeyBacktab, tcell.ModShift), []byte("\x1b[Z")},
 		{"alt-backtab", key(0, tcell.KeyBacktab, tcell.ModAlt), []byte("\x1b\x1b[Z")},
 		{"shift-up", key(0, tcell.KeyUp, tcell.ModShift), []byte("\x1b[1;2A")},
+		{"shift-left", key(0, tcell.KeyLeft, tcell.ModShift), []byte("\x1b[1;2D")},
+		{"shift-right", key(0, tcell.KeyRight, tcell.ModShift), []byte("\x1b[1;2C")},
 		{"ctrl+shift-up", key(0, tcell.KeyUp, tcell.ModCtrl|tcell.ModShift), []byte("\x1b[1;6A")},
 		{"alt+shift-up", key(0, tcell.KeyUp, tcell.ModAlt|tcell.ModShift), []byte("\x1b[1;4A")},
 		{"ctrl+alt+shift-up", key(0, tcell.KeyUp, tcell.ModCtrl|tcell.ModAlt|tcell.ModShift), []byte("\x1b[1;8A")},

@@ -57,7 +57,7 @@ status bar), toggle back with `Ctrl-a` `z` again, open a new window with
 | **Layouts you can keep** | Save the active window's pane tree and each pane's running command as a named template; `Ctrl-a` `L` restores it into a new window or deletes it. |
 | **Windows with context built in** | A status bar highlights the active window with `*`, flags zoom with `Z`, and can name windows automatically after the foreground process. |
 | **Navigation without a detour** | `Ctrl-a` `o` cycles panes, `Ctrl-a` `q` overlays large pane numbers for instant jumps, and `Ctrl-a` `Ctrl-a` sends a literal Ctrl-a to the application. |
-| **Mouse-ready, keyboard-complete** | Click to focus, double-click to zoom, click a status-bar tab to switch windows, or drag a divider to resize. Every core action also has a keyboard path. |
+| **Mouse-ready, keyboard-complete** | Click to focus, double-click to zoom, drag a status-bar tab to reorder windows, click a tab to switch windows, or drag a divider to resize. Every core action also has a keyboard path. |
 | **Focus without losing the big picture** | Floating zoom lifts the active pane above the split layout, centered with at least a 2% margin. Toggle it again and the original layout returns. |
 | **History you can search and copy** | `Ctrl-a` `[` opens a vim-keyed copy mode inside the active pane's scrollback while the rest of the layout stays visible, or drag with the mouse to select a pane's text directly without leaving the live view; copy with `Ctrl-Y` (configurable) to the host clipboard and qmm's paste buffer, then paste with `Ctrl-a` `]`. |
 | **Terminal color that stays true** | Pane output preserves ANSI 16-color, 256-color, and 24-bit RGB styling, while active borders, window tabs, and help are color-coded for quick orientation. |
@@ -177,6 +177,7 @@ Your shells, windows, and layout are still there.
 | `Ctrl-a` `c` | New window |
 | `Ctrl-a` `n` / `p` | Next / previous window |
 | `Ctrl-a` `l` | Back to last window |
+| `Ctrl-a` `Shift-←/→` | Move active window one slot (stops at either end) |
 | `Ctrl-a` `0`–`9` | Switch to window number (two digits wait briefly) |
 | `Ctrl-a` `o` | Cycle to next pane |
 | `Ctrl-a` `q` | Show pane numbers / jump to pane |
@@ -196,6 +197,16 @@ Your shells, windows, and layout are still there.
 The split keys match the divider they draw: `|` separates left/right panes
 and `-` separates top/bottom panes. New panes and windows take focus
 immediately, so the next keystrokes go to the shell you just opened.
+
+Window tabs can be reordered by dragging them with the mouse or with
+`Ctrl-a` `Shift-←/→`. A drop inserts the grabbed tab at the boundary under the
+pointer, and qmm renumbers every window densely `0..N-1` to match the new
+order; the active window and `Ctrl-a` `l` last-window pointer follow their
+windows. Numeric jumps use the new numbers. A plain tab click switches windows
+when released, while dragging an inactive tab does not select it. The order
+lives in the running session, so detach/reattach keeps it but a server restart
+does not. Some terminals consume Shift-arrow chords themselves; configure the
+host terminal to pass them through if `Ctrl-a` `Shift-←/→` does nothing.
 
 ### Fast, precise pane movement
 
@@ -402,10 +413,12 @@ from a live pane and wheel-down at the bottom closes it.
 Click a pane to focus it; double-click a pane to float it above the split as a
 centered zoom overlay, or double-click the floating pane to restore the
 layout. Click a window name in the status bar to switch windows, drag a
-border between panes to resize live, or drag from a pane down onto another
-window's tab on the status bar to preview and move that pane into the target
-window (release off the tabs to cancel). Scrolling the wheel enters copy mode and
-moves through the active pane's scrollback; see
+border between panes to resize live, or drag a status-bar tab to reorder
+windows (only the dragging client sees the insertion marker, and the new order
+commits on release). Drag from a pane down onto another window's tab on the
+status bar to preview and move that pane into the target window (release off
+the tabs to cancel). Scrolling the wheel enters copy mode and moves through the
+active pane's scrollback; see
 [Scrollback and vim-style copy mode](#scrollback-and-vim-style-copy-mode).
 If help, settings, or pane numbers are open, a wheel event dismisses that
 overlay instead. While copy mode is open, a press outside its pane leaves copy
@@ -525,8 +538,10 @@ QMM_SOCKET_DIR=$(mktemp -d) script -qec ./qmm /tmp/qmm.log
 - [ ] `Ctrl-a z` floats the active pane (centered, at least 2% margins, `Z` flag), toggle restores
 - [ ] double-click a pane zooms it; double-click the floating pane restores the split
 - [ ] click a pane to focus it; click a window name in the status bar to switch windows
+- [ ] drag a status-bar tab: an insertion marker appears only on that client, the drop reorders the tabs, and a plain click still switches windows
 - [ ] drag a border: the pane resizes live and stays after detach/reattach
 - [ ] `Ctrl-a c` opens and focuses a window; `Ctrl-a n` / `p` switch; status bar updates
+- [ ] `Ctrl-a Shift-Left/Right` moves the active window and stops at the first/last tab; `0-9`, `n` / `p`, and `l` follow the new dense numbering
 - [ ] type in a pane, `Ctrl-a d` detaches, `qmm attach` restores with the pane intact
 - [ ] `Ctrl-a ?` opens the categorized help menu; `Esc` / `q` closes it; pane input resumes
 - [ ] `Ctrl-a [` shows scrollback after `seq 1 50`; `h/j/k/l`, `w/b`, `gg/G`, `Ctrl-u/Ctrl-d`, and `/search` move the cursor
@@ -560,7 +575,7 @@ session** and:
 - Runs on Linux only
 - Has line-oriented scrollback; alternate-screen history is not captured
 - Has a small persisted TOML config file, but no plugins or full theming
-- Has no window renaming or reordering
+- Has no window renaming
 
 That focus is the point: a compact Go codebase, a single binary, and a
 multiplexer you can understand at a glance.
