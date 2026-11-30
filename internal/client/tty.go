@@ -32,7 +32,7 @@ func newScreen() (*screenHandle, error) {
 	if term := os.Getenv("TERM"); term != "" {
 		if ti, err := tcell.LookupTerminfo(term); err == nil {
 			if devTty, err := tcell.NewDevTty(); err == nil {
-				tty := newSteadyCursorTty(devTty, ti)
+				tty := newSteadyCursorTty(newOSC8GuardTty(devTty), ti)
 				if s, err := tcell.NewTerminfoScreenFromTtyTerminfo(tty, ti); err == nil {
 					return &screenHandle{Screen: s, tty: tty}, nil
 				}

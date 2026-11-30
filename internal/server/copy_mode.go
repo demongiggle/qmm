@@ -754,7 +754,7 @@ func (c *compositor) copyModeCovers(paneID int) bool {
 // drawCopyMode paints the copy view into its pane's rect. Everything outside
 // the rect (other panes, borders, the bar row) stays as composed, so the
 // session layout remains visible while one pane shows its scrollback.
-func (c *compositor) drawCopyMode(setCell helpSetCell, st *copyModeState) {
+func (c *compositor) drawCopyMode(setCell copyCellSetter, st *copyModeState) {
 	r := st.rect
 	if r.W < 1 || r.H < 1 {
 		return

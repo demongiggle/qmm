@@ -1,6 +1,7 @@
 package vt10x
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -168,5 +169,56 @@ func TestParseColor(t *testing.T) {
 				t.Fatalf("expected (%d, %d, %d), got (%d, %d, %d)", tc.r, tc.g, tc.b, r, g, b)
 			}
 		})
+	}
+}
+
+func TestOSC8Hyperlinks(t *testing.T) {
+	vt := New(WithSize(80, 4))
+
+	// Basic ST-terminated hyperlink, SGR 0 inside link must not clear it, then close.
+	_, _ = vt.Write([]byte("A\x1b]8;;https://example.com/a;b=1\x1b\\B\x1b[0mC\x1b]8;;\x1b\\D"))
+	if got := vt.Cell(0, 0); got.Char != 'A' || got.URL != "" || got.URLID != "" {
+		t.Fatalf("cell 0 = %+v, want plain 'A'", got)
+	}
+	for _, col := range []int{1, 2} {
+		got := vt.Cell(col, 0)
+		if got.URL != "https://example.com/a;b=1" || got.URLID != "" {
+			t.Fatalf("cell %d = %+v, want URL https://example.com/a;b=1 with empty URLID", col, got)
+		}
+	}
+	if got := vt.Cell(3, 0); got.Char != 'D' || got.URL != "" || got.URLID != "" {
+		t.Fatalf("cell 3 = %+v, want plain 'D' after close", got)
+	}
+
+	// BEL-terminated hyperlink with params including id=.
+	_, _ = vt.Write([]byte("\r\n\x1b]8;foo=1:id=lnk42:bar=2;https://example.org\aXY\x1b]8;;\aZ"))
+	for _, col := range []int{0, 1} {
+		got := vt.Cell(col, 1)
+		if got.URL != "https://example.org" || got.URLID != "lnk42" {
+			t.Fatalf("row 1 col %d = %+v, want URL https://example.org id=lnk42", col, got)
+		}
+	}
+	if got := vt.Cell(2, 1); got.Char != 'Z' || got.URL != "" || got.URLID != "" {
+		t.Fatalf("row 1 col 2 = %+v, want plain 'Z'", got)
+	}
+
+	// Long URL (> 256 bytes, within maxStrLen).
+	longURL := "https://example.com/" + strings.Repeat("a", 500)
+	_, _ = vt.Write([]byte("\r\n\x1b]8;;" + longURL + "\x1b\\L\x1b]8;;\x1b\\"))
+	if got := vt.Cell(0, 2); got.Char != 'L' || got.URL != longURL {
+		t.Fatalf("long URL cell = %+v (len %d), want len %d", got, len(got.URL), len(longURL))
+	}
+
+	// Oversized URL (> maxStrLen) is dropped rather than stored truncated.
+	tooLong := "https://example.com/" + strings.Repeat("b", maxStrLen+100)
+	_, _ = vt.Write([]byte("\r\n\x1b]8;;" + tooLong + "\x1b\\O\x1b]8;;\x1b\\"))
+	if got := vt.Cell(0, 3); got.Char != 'O' || got.URL != "" {
+		t.Fatalf("overflow URL cell = %+v, want empty URL", got)
+	}
+
+	// RIS resets active hyperlink; clear produces empty URL cells.
+	_, _ = vt.Write([]byte("\x1b]8;;https://example.com\x1b\\\x1bcR"))
+	if got := vt.Cell(0, 0); got.Char != 'R' || got.URL != "" {
+		t.Fatalf("after RIS cell = %+v, want plain 'R'", got)
 	}
 }

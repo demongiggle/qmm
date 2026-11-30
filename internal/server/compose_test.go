@@ -512,8 +512,8 @@ func TestSnapshotLineLayout(t *testing.T) {
 
 	// A straight blit puts the line on screen columns unchanged.
 	set := map[[2]int]rune{}
-	draw := func(x, y int, ch rune, fg, bg int32, st uint8) {
-		set[[2]int{x, y}] = ch
+	draw := func(x, y int, cell copyCell) {
+		set[[2]int{x, y}] = cell.Ch
 	}
 	blitSnapshotLine(draw, row, 10, 0, 20, nil, nil)
 	for x, ch := range want {
@@ -550,5 +550,57 @@ func TestCopyLineColForRune(t *testing.T) {
 	// Past the last copyable rune; callers clamp to the line width.
 	if got := line.colForRune(5); got != len(line.cells) {
 		t.Errorf("colForRune(5) = %d, want %d", got, len(line.cells))
+	}
+}
+
+func TestComposePreservesOSC8HyperlinksInLiveAndScrollback(t *testing.T) {
+	p := &pane{id: 1}
+	p.vt = vt10x.New(vt10x.WithSize(80, 4), vt10x.WithScrollback(&p.sb))
+	_, _ = p.vt.Write([]byte("\x1b]8;id=doc1;https://example.com\x1b\\日hi\x1b]8;;\x1b\\!\r\n"))
+
+	s := &session{
+		windows:    map[int]*window{0: {index: 0, tree: layout.New(1), activePane: 1, name: "zsh"}},
+		panes:      map[int]*pane{1: p},
+		nextPaneID: 2,
+		settings:   defaultSettings(),
+		last:       -1,
+	}
+	v := &clientView{}
+	frame := v.compose(s, 80, 10, true)
+
+	// '日' occupies cols 0 and 1 (wide), 'h' col 2, 'i' col 3, '!' col 4.
+	for x := 0; x <= 3; x++ {
+		c := cellAt(frame, x, 0)
+		if c.URL != "https://example.com" || c.URLID != "doc1" {
+			t.Errorf("live cell (%d,0) = %+v, want URL https://example.com id=doc1", x, c)
+		}
+	}
+	if c := cellAt(frame, 4, 0); c.Ch != '!' || c.URL != "" || c.URLID != "" {
+		t.Errorf("live cell (4,0) = %+v, want plain '!'", c)
+	}
+
+	// Scroll the link into scrollback and verify history preserves it.
+	for i := 0; i < 6; i++ {
+		_, _ = p.vt.Write([]byte("line\r\n"))
+	}
+	hist := p.sb.History()
+	if len(hist) == 0 {
+		t.Fatal("expected scrolled-off line in history")
+	}
+	if got := hist[0].cells[0]; got.URL != "https://example.com" || got.URLID != "doc1" {
+		t.Errorf("scrollback cell 0 = %+v, want URL https://example.com id=doc1", got)
+	}
+
+	// Frame diff detects URL-only changes.
+	_, _ = p.vt.Write([]byte("\x1b[H\x1b]8;;https://other.example\x1b\\X\x1b]8;;\x1b\\"))
+	_ = v.compose(s, 80, 10, false)
+	_, _ = p.vt.Write([]byte("\x1b[H\x1b]8;;https://changed.example\x1b\\X\x1b]8;;\x1b\\"))
+	diff := v.compose(s, 80, 10, false)
+	if diff.Full {
+		t.Fatal("expected incremental diff frame")
+	}
+	c := cellAt(diff, 0, 0)
+	if c.Ch != 'X' || c.URL != "https://changed.example" {
+		t.Errorf("diff cell (0,0) = %+v, want 'X' with https://changed.example", c)
 	}
 }

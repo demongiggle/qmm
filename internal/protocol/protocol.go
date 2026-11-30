@@ -175,12 +175,15 @@ type Welcome struct {
 
 // Cell describes one terminal cell. FG/BG are ColorDefault for the terminal
 // default, an xterm palette index 0-255, or ColorRGBFlag plus a 24-bit RGB
-// value (as produced by RGBColor).
+// value (as produced by RGBColor). URL and URLID carry optional OSC 8
+// hyperlink metadata (empty for ordinary cells).
 type Cell struct {
 	Row, Col int
 	Ch       rune
 	FG, BG   int32
 	Style    uint8
+	URL      string
+	URLID    string
 }
 
 // PaneRect describes where a pane is rendered on screen (for client hit-testing).

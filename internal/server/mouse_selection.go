@@ -223,7 +223,7 @@ func (s *Server) dropSelections() {
 
 // drawSelection blits a pane's frozen snapshot with the selection highlighted.
 // Only the pane's own cells are replaced; the rest of the layout stays live.
-func (c *compositor) drawSelection(setCell helpSetCell, st *selectionState, r layout.Rect) {
+func (c *compositor) drawSelection(setCell copyCellSetter, st *selectionState, r layout.Rect) {
 	for y := 0; y < r.H; y++ {
 		idx := st.top + y
 		line := copyLine{}

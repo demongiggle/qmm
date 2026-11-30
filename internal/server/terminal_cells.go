@@ -15,7 +15,7 @@ func projectVTRow(vt vt10x.CellGrid, y, sourceCols, width int, emit func(int, co
 	col := 0
 	for x := 0; x < sourceCols && col < width; x++ {
 		g := vt.Cell(x, y)
-		cell := copyCell{Ch: g.Char, FG: vtColor(g.FG), BG: vtColor(g.BG), Style: vtStyle(g.Mode)}
+		cell := copyCell{Ch: g.Char, FG: vtColor(g.FG), BG: vtColor(g.BG), Style: vtStyle(g.Mode), URL: g.URL, URLID: g.URLID}
 		if cell.Ch == 0 {
 			cell.Ch = ' '
 		}

@@ -19,6 +19,8 @@ type copyCell struct {
 	FG    int32
 	BG    int32
 	Style uint8
+	URL   string
+	URLID string
 }
 
 type copyLine struct {

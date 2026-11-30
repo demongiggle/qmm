@@ -53,21 +53,49 @@ func blankCell(row, col int, bg int32) protocol.Cell {
 	return protocol.Cell{Row: row, Col: col, Ch: ' ', FG: colDefault, BG: bg}
 }
 
+// copyCellSetter writes one styled terminal cell (including optional OSC 8
+// hyperlink metadata) at screen coordinates (x, y).
+type copyCellSetter func(x, y int, cell copyCell)
+
+// cellCanvas owns the per-frame cell grid and bounds checking. Chrome and
+// overlay drawers use set for plain styled runes; pane blitters use setCell
+// for full copyCell values.
+type cellCanvas struct {
+	cols, rows int
+	cells      []protocol.Cell
+}
+
+func newCellCanvas(cols, rows int, bg int32) *cellCanvas {
+	cells := make([]protocol.Cell, cols*rows)
+	for i := range cells {
+		cells[i] = blankCell(i/cols, i%cols, bg)
+	}
+	return &cellCanvas{cols: cols, rows: rows, cells: cells}
+}
+
+func (g *cellCanvas) setCell(x, y int, cell copyCell) {
+	if x < 0 || y < 0 || x >= g.cols || y >= g.rows {
+		return
+	}
+	g.cells[y*g.cols+x] = protocol.Cell{
+		Row: y, Col: x,
+		Ch: cell.Ch, FG: cell.FG, BG: cell.BG, Style: cell.Style,
+		URL: cell.URL, URLID: cell.URLID,
+	}
+}
+
+func (g *cellCanvas) set(x, y int, ch rune, fg, bg int32, style uint8) {
+	g.setCell(x, y, copyCell{Ch: ch, FG: fg, BG: bg, Style: style})
+}
+
 // compose renders the current session state into a frame. It is called from
 // the server's single event loop, so session state is stable while it runs.
 func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protocol.Frame {
 	opts := s.opts()
 	c := compositor{clientView: v, chrome: opts.chrome()}
-	cells := make([]protocol.Cell, cols*rows)
-	for i := range cells {
-		cells[i] = blankCell(i/cols, i%cols, c.chrome.background)
-	}
-	setCell := func(x, y int, ch rune, fg, bg int32, style uint8) {
-		if x < 0 || y < 0 || x >= cols || y >= rows {
-			return
-		}
-		cells[y*cols+x] = protocol.Cell{Row: y, Col: x, Ch: ch, FG: fg, BG: bg, Style: style}
-	}
+	canvas := newCellCanvas(cols, rows, c.chrome.background)
+	setCell := canvas.set
+	setPaneCell := canvas.setCell
 
 	frame := protocol.Frame{
 		Cols:        cols,
@@ -84,7 +112,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 	}
 	render := func() protocol.Frame {
 		if c.copyMode != nil && c.copyMode.open {
-			c.drawCopyMode(setCell, c.copyMode)
+			c.drawCopyMode(setPaneCell, c.copyMode)
 		} else if c.configWarningOpen {
 			c.drawConfigWarning(&frame, setCell, cols, rows, c.configWarning)
 		} else if c.confirmOpen {
@@ -112,7 +140,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			}
 			return a.ID < b.ID
 		})
-		return v.frames.diff(cells, forceFull, frame)
+		return v.frames.diff(canvas.cells, forceFull, frame)
 	}
 
 	if cols < minCols || rows < minRows {
@@ -153,9 +181,9 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			// else on screen stays live.
 			selected := c.selection != nil && c.selection.paneID == id && c.selection.rect == r
 			if selected {
-				c.drawSelection(setCell, c.selection, r)
+				c.drawSelection(setPaneCell, c.selection, r)
 			} else {
-				blitPane(setCell, p, r, c.chrome.mapColor)
+				blitPane(setPaneCell, p, r, c.chrome.mapColor)
 			}
 			if id == w.activePane {
 				activeRect, haveActive = r, true
@@ -236,9 +264,9 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 				if p != nil {
 					selected := c.selection != nil && c.selection.paneID == p.id && c.selection.rect == inner
 					if selected {
-						c.drawSelection(setCell, c.selection, inner)
+						c.drawSelection(setPaneCell, c.selection, inner)
 					} else {
-						blitPane(setCell, p, inner, c.chrome.mapColor)
+						blitPane(setPaneCell, p, inner, c.chrome.mapColor)
 					}
 					cur := p.vtCursor()
 					frame.CursorX, frame.CursorY = inner.X+clampInt(cur.x, 0, inner.W-1), inner.Y+cur.y
@@ -379,7 +407,7 @@ func borderTouchesRect(x, y int, m uint8, r layout.Rect) bool {
 
 // blitPane copies the pane's virtual screen into the cell buffer. mapColor
 // applies the active theme to each foreground/background protocol color.
-func blitPane(setCell func(x, y int, ch rune, fg, bg int32, style uint8), p *pane, r layout.Rect, mapColor func(int32, bool) int32) {
+func blitPane(setCell copyCellSetter, p *pane, r layout.Rect, mapColor func(int32, bool) int32) {
 	if mapColor == nil {
 		mapColor = func(c int32, _ bool) int32 { return c }
 	}
@@ -390,11 +418,12 @@ func blitPane(setCell func(x, y int, ch rune, fg, bg int32, style uint8), p *pan
 		projectVTRow(p.vt, y, cols, r.W, func(x int, cell copyCell) {
 			// Copy buffers skip a wide glyph's continuation. A frame needs
 			// a painted space there, in the original glyph's colors.
-			ch := cell.Ch
-			if ch == 0 {
-				ch = ' '
+			if cell.Ch == 0 {
+				cell.Ch = ' '
 			}
-			setCell(r.X+x, r.Y+y, ch, mapColor(cell.FG, true), mapColor(cell.BG, false), cell.Style)
+			cell.FG = mapColor(cell.FG, true)
+			cell.BG = mapColor(cell.BG, false)
+			setCell(r.X+x, r.Y+y, cell)
 		})
 	}
 }
@@ -402,7 +431,7 @@ func blitPane(setCell func(x, y int, ch rune, fg, bg int32, style uint8), p *pan
 // blitSnapshotLine draws a frozen row in terminal columns. Wide characters
 // occupy two columns, with a space drawn in the continuation cell. The
 // caller supplies selection and cursor highlights in the same coordinates.
-func blitSnapshotLine(setCell helpSetCell, line copyLine, x0, y, width int, hl func(col int) (fg, bg int32, style uint8, ok bool), mapColor func(int32, bool) int32) {
+func blitSnapshotLine(setCell copyCellSetter, line copyLine, x0, y, width int, hl func(col int) (fg, bg int32, style uint8, ok bool), mapColor func(int32, bool) int32) {
 	if mapColor == nil {
 		mapColor = func(c int32, _ bool) int32 { return c }
 	}
@@ -411,17 +440,17 @@ func blitSnapshotLine(setCell helpSetCell, line copyLine, x0, y, width int, hl f
 		if x < len(line.cells) {
 			cell = line.cells[x]
 		}
-		ch := cell.Ch
-		if ch == 0 {
-			ch = ' '
+		if cell.Ch == 0 {
+			cell.Ch = ' '
 		}
-		fg, bg, style := mapColor(cell.FG, true), mapColor(cell.BG, false), cell.Style
+		cell.FG = mapColor(cell.FG, true)
+		cell.BG = mapColor(cell.BG, false)
 		if hl != nil {
 			if hfg, hbg, hstyle, ok := hl(x); ok {
-				fg, bg, style = hfg, hbg, hstyle
+				cell.FG, cell.BG, cell.Style = hfg, hbg, hstyle
 			}
 		}
-		setCell(x0+x, y, ch, fg, bg, style)
+		setCell(x0+x, y, cell)
 	}
 }
 

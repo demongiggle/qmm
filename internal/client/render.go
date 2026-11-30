@@ -112,6 +112,12 @@ func styleOf(c protocol.Cell) tcell.Style {
 	if c.Style&protocol.StyleReverse != 0 {
 		s = s.Reverse(true)
 	}
+	if c.URL != "" {
+		s = s.Url(c.URL)
+		if c.URLID != "" {
+			s = s.UrlId(c.URLID)
+		}
+	}
 	return s
 }
 

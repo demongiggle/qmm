@@ -67,6 +67,8 @@ type Glyph struct {
 	Char   rune
 	Mode   int16
 	FG, BG Color
+	URL    string
+	URLID  string
 }
 
 type line []Glyph

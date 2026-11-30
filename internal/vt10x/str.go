@@ -8,25 +8,31 @@ import (
 	"strings"
 )
 
+const maxStrLen = 4096
+
 // STR sequences are similar to CSI sequences, but have string arguments (and
 // as far as I can tell, don't really have a name; STR is the name I took from
 // suckless which I imagine comes from rxvt or xterm).
 type strEscape struct {
-	typ  rune
-	buf  []rune
-	args []string
+	typ      rune
+	buf      []rune
+	args     []string
+	overflow bool
 }
 
 func (s *strEscape) reset() {
 	s.typ = 0
 	s.buf = s.buf[:0]
 	s.args = nil
+	s.overflow = false
 }
 
 func (s *strEscape) put(c rune) {
 	// TODO: improve allocs with an array backed slice; bench first
-	if len(s.buf) < 256 {
+	if len(s.buf) < maxStrLen {
 		s.buf = append(s.buf, c)
+	} else {
+		s.overflow = true
 	}
 	// Going by st, it is better to remain silent when the STR sequence is not
 	// ended so that it is apparent to users something is wrong. The length sanity
@@ -69,6 +75,8 @@ func (t *State) handleSTR() {
 			if title != "" {
 				t.setTitle(title)
 			}
+		case 8: // OSC 8 - hyperlink: ESC ] 8 ; params ; URI ST
+			t.setHyperlink(s)
 		case 10:
 			if len(s.args) < 2 {
 				break
@@ -171,6 +179,45 @@ func (t *State) setColorName(j int, p *string) error {
 	}
 
 	return nil
+}
+
+func (t *State) setHyperlink(s *strEscape) {
+	if s.overflow || len(s.args) < 3 {
+		t.cur.Attr.URL = ""
+		t.cur.Attr.URLID = ""
+		return
+	}
+	uri := stripControlRunes(strings.Join(s.args[2:], ";"))
+	if uri == "" {
+		t.cur.Attr.URL = ""
+		t.cur.Attr.URLID = ""
+		return
+	}
+	id := ""
+	for _, param := range strings.Split(s.args[1], ":") {
+		if strings.HasPrefix(param, "id=") {
+			id = stripControlRunes(param[3:])
+			break
+		}
+	}
+	t.cur.Attr.URL = uri
+	t.cur.Attr.URLID = id
+}
+
+func stripControlRunes(s string) string {
+	for _, r := range s {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+			var b strings.Builder
+			b.Grow(len(s))
+			for _, c := range s {
+				if c >= 0x20 && (c < 0x7f || c > 0x9f) {
+					b.WriteRune(c)
+				}
+			}
+			return b.String()
+		}
+	}
+	return s
 }
 
 func (t *State) oscColorResponse(j, num int) {
