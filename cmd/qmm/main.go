@@ -101,7 +101,7 @@ Self-update: qmm update downloads the newest release binary for this platform
 and atomically replaces the executable. qmm update --arch arm64 chooses an
 architecture and qmm update --pre also considers release candidates. Existing
 sessions keep running on the previous binary; launching a new session (from the
-CLI or via Ctrl-a S) always starts a fresh daemon from the updated executable.
+CLI or via Ctrl-a Shift+s) always starts a fresh daemon from the updated executable.
 
 Inside qmm, press Ctrl-a to send a command prefix, followed by:
   |         split left/right (new pane to the right)
@@ -114,12 +114,12 @@ Inside qmm, press Ctrl-a to send a command prefix, followed by:
   &         shut down session (confirm with y, cancel with n/Esc)
   o         cycle to next pane
   z         toggle floating zoom (centered, at least 2%% margins)
-  Ctrl-← →  resize pane; hold Ctrl to repeat (also: Ctrl-↑ Ctrl-↓)
+  Ctrl+←/→  resize pane; hold Ctrl to repeat (also: Ctrl+↑ Ctrl+↓)
   s         settings
-  S         sessions menu (switch or launch a fresh session)
-  L         saved layouts (restore into a new window, save, delete)
+  Shift+s   sessions menu (switch or launch a fresh session)
+  Shift+l   saved layouts (restore into a new window, save, delete)
   d         detach (session keeps running)
-  Ctrl-a    send a literal Ctrl-a to the application
+  Ctrl+a    send a literal Ctrl-a to the application
   ?         show categorized key help (Esc/q closes)
 
 New panes and windows take focus as soon as they are created.
@@ -127,7 +127,8 @@ New panes and windows take focus as soon as they are created.
 Mouse: click a pane to focus it, double-click it to toggle floating zoom,
 click a window name in the status bar to switch windows, drag a pane border
 to resize, or right-drag a pane to another window's tab to move it.
-Help is scrollable on short terminals with ↑/↓ or PgUp/PgDn.
+Help wraps long descriptions and scrolls on short or narrow terminals with
+↑/↓ or PgUp/PgDn.
 
 Config: $XDG_CONFIG_HOME/qmm/config.toml (or ~/.config/qmm/config.toml).
 Set QMM_CONFIG to override the full file path; settings changes save

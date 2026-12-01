@@ -11,8 +11,8 @@ import (
 
 // helpItem is one shortcut in the prefix-key cheatsheet. Keys are shown as
 // the complete sequence where useful; mouse shortcuts intentionally omit the
-// prefix. Descriptions are deliberately short so the menu stays readable on
-// small terminals.
+// prefix. Modifier names are spelled out so uppercase and Ctrl chords cannot
+// be confused with the lowercase bindings. Descriptions wrap on narrow panels.
 type helpItem struct {
 	Key  string
 	Desc string
@@ -42,24 +42,24 @@ var helpSections = []helpSection{
 			{"C-a 0-9", "Go to window number"},
 			{"C-a n / p", "Next / previous"},
 			{"C-a l", "Last window"},
-			{"C-a S-←/→", "Move left/right"},
+			{"C-a Shift+←/→", "Move left/right"},
 		},
 	},
 	{
 		Title: "Layout",
 		Items: []helpItem{
-			{"C-a L", "Saved layouts"},
+			{"C-a Shift+l", "Saved layouts"},
 			{"C-a z", "Floating zoom"},
-			{"C-a C-←/→/↑/↓", "Resize pane (repeat)"},
+			{"C-a Ctrl+←/→/↑/↓", "Resize pane (repeat)"},
 		},
 	},
 	{
 		Title: "Session",
 		Items: []helpItem{
-			{"C-a S", "Sessions (switch / new)"},
+			{"C-a Shift+s", "Sessions (switch / new)"},
 			{"C-a &", "Kill session (y/n)"},
 			{"C-a d", "Detach"},
-			{"C-a C-a", "Send literal ^A"},
+			{"C-a Ctrl+a", "Send literal ^A"},
 			{"C-a s", "Settings"},
 			{"C-a ?", "Show this help"},
 		},
@@ -84,20 +84,37 @@ var helpSections = []helpSection{
 	},
 }
 
+const (
+	helpBadgePadding        = 2
+	helpDescriptionGap      = 2
+	helpColumnGap           = 2
+	minHelpDescriptionWidth = 10
+)
+
 type helpLine struct {
-	header string
-	key    string
-	desc   string
-	blank  bool
+	header       string
+	key          string
+	desc         string
+	blank        bool
+	continuation bool
 }
 
+// helpView owns the physical layout of one frame. Continuation rows and the
+// scrollbar reservation are included in its line count so input metrics and
+// the renderer cannot disagree about how much text fits.
 type helpView struct {
-	columns     [][]helpLine
-	contentRows int
-	scrollable  bool
-	top         int
-	maxTop      int
-	lineCount   int
+	columns           [][]helpLine
+	contentRows       int
+	width             int
+	colWidth          int
+	badgeWidth        int
+	descWidth         int
+	gap               int
+	scrollbarReserved bool
+	scrollable        bool
+	top               int
+	maxTop            int
+	lineCount         int
 }
 
 type helpSetCell func(x, y int, ch rune, fg, bg int32, style uint8)
@@ -132,8 +149,9 @@ func (s *Server) toggleHelp(c *clientConn) {
 }
 
 // handleHelpInput consumes keys while the overlay is open. Navigation keys
-// scroll a compact, single-column layout; every other key closes the menu and
-// is swallowed so it cannot reach the pane underneath.
+// scroll when the physical help lines do not all fit in the panel; every
+// other key closes the menu and is swallowed so it cannot reach the pane
+// underneath.
 func (s *Server) handleHelpInput(c *clientConn, data []byte) {
 	if c.menu != menuHelp {
 		s.handleInput(c, data)
@@ -194,12 +212,15 @@ func helpScrollMetrics(cols, rows int) (page, maxTop int) {
 	return max(1, v.contentRows), v.maxTop
 }
 
+// helpBox gives the overlay menus a one-cell outer margin and keeps the
+// status row clear. It grows with the terminal instead of stopping at a
+// fixed 78x22 panel; dialogs outside these menus use their own geometry.
 func helpBox(cols, rows int) (x0, y0, x1, y1 int) {
-	w := min(cols-2, 78)
+	w := cols - 2
 	if w < 10 {
 		w = cols
 	}
-	h := min(rows-3, 22)
+	h := rows - 3
 	if h < 3 {
 		h = max(rows-1, 1)
 	}
@@ -223,6 +244,48 @@ func helpInnerWidth(cols, rows int) int {
 	return max(1, x1-x0-3)
 }
 
+// helpContentWidth is the drawable width after fixed panel padding and, when
+// requested, the one-column reserved for the scrollbar. Menu renderers and
+// layout calculations must use the same value.
+func helpContentWidth(cols, rows int, scrollbar bool) int {
+	width := helpInnerWidth(cols, rows)
+	if scrollbar {
+		width = max(1, width-1)
+	}
+	return width
+}
+
+func helpFullBadgeWidth() int {
+	return maxHelpKeyWidth() + helpBadgePadding
+}
+
+// helpTwoColumnMinWidth is the exact inner width needed for two columns to
+// show every key and description on one line. It is derived from the content
+// so editing a label or description automatically changes the breakpoint.
+func helpTwoColumnMinWidth() int {
+	column := helpFullBadgeWidth() + helpDescriptionGap + maxHelpDescWidth()
+	return 2*column + helpColumnGap
+}
+
+func helpColumnWidth(totalWidth, columns int) int {
+	if columns <= 1 {
+		return max(1, totalWidth)
+	}
+	return max(1, (totalWidth-helpColumnGap*(columns-1))/columns)
+}
+
+func helpBadgeWidth(colWidth int) int {
+	badgeWidth := helpFullBadgeWidth()
+	if badgeWidth+minHelpDescriptionWidth > colWidth {
+		badgeWidth = max(4, colWidth-minHelpDescriptionWidth)
+	}
+	return min(badgeWidth, max(1, colWidth-1))
+}
+
+func helpDescriptionWidth(colWidth, badgeWidth int) int {
+	return max(0, colWidth-badgeWidth-helpDescriptionGap)
+}
+
 func helpBlocks() [][]helpLine {
 	blocks := make([][]helpLine, 0, len(helpSections))
 	for _, sec := range helpSections {
@@ -243,46 +306,11 @@ func trimHelpBlock(lines []helpLine) []helpLine {
 	return lines
 }
 
-// packHelpBlocks distributes whole sections across columns. Sections never
-// split across columns, and blocks already inside a column keep one blank
-// line between them. Each block's trailing blank is only a separator, so it
-// is not reserved when the block lands last in its column (trimHelpBlock
+// packHelpBlocksOrdered splits the sections at the most balanced boundary that
+// fits, so both columns keep the natural reading order while using the extra
+// height of a large terminal. A block's trailing blank is only a separator, so
+// it is not reserved when the block lands last in its column (trimHelpBlock
 // drops it there); reserving it would waste the final content row.
-func packHelpBlocks(blocks [][]helpLine, count, maxRows int) ([][]helpLine, bool) {
-	if count == 2 {
-		if columns, ok := packHelpBlocksOrdered(blocks, maxRows); ok {
-			return columns, true
-		}
-	}
-	columns := make([][]helpLine, count)
-	sizes := make([]int, count)
-	for _, block := range blocks {
-		lines := trimHelpBlock(block)
-		best := 0
-		for i := 1; i < count; i++ {
-			if sizes[i] < sizes[best] {
-				best = i
-			}
-		}
-		need := len(lines)
-		if len(columns[best]) > 0 {
-			need++ // blank separator before this block
-		}
-		if need > maxRows-sizes[best] {
-			return nil, false
-		}
-		if len(columns[best]) > 0 {
-			columns[best] = append(columns[best], helpLine{blank: true})
-		}
-		columns[best] = append(columns[best], lines...)
-		sizes[best] += need
-	}
-	return columns, true
-}
-
-// packHelpBlocksOrdered splits the sections at a boundary so both columns keep
-// the natural reading order. The least-filled heuristic below can interleave
-// sections and leave the last one a row over even when an ordered split fits.
 func packHelpBlocksOrdered(blocks [][]helpLine, maxRows int) ([][]helpLine, bool) {
 	sizes := make([]int, len(blocks))
 	total := 0
@@ -291,6 +319,8 @@ func packHelpBlocksOrdered(blocks [][]helpLine, maxRows int) ([][]helpLine, bool
 		total += sizes[i]
 	}
 	left := 0
+	bestSplit := -1
+	bestImbalance := 2*maxRows + len(blocks) + 1
 	for split := 1; split < len(blocks); split++ {
 		left += sizes[split-1]
 		leftRows := left + split - 1
@@ -298,12 +328,22 @@ func packHelpBlocksOrdered(blocks [][]helpLine, maxRows int) ([][]helpLine, bool
 		if leftRows > maxRows || rightRows > maxRows {
 			continue
 		}
-		return [][]helpLine{
-			appendHelpBlocks(nil, blocks[:split]),
-			appendHelpBlocks(nil, blocks[split:]),
-		}, true
+		imbalance := leftRows - rightRows
+		if imbalance < 0 {
+			imbalance = -imbalance
+		}
+		if imbalance < bestImbalance {
+			bestSplit = split
+			bestImbalance = imbalance
+		}
 	}
-	return nil, false
+	if bestSplit < 0 {
+		return nil, false
+	}
+	return [][]helpLine{
+		appendHelpBlocks(nil, blocks[:bestSplit]),
+		appendHelpBlocks(nil, blocks[bestSplit:]),
+	}, true
 }
 
 func appendHelpBlocks(dst []helpLine, blocks [][]helpLine) []helpLine {
@@ -327,40 +367,158 @@ func flattenHelpBlocks(blocks [][]helpLine) []helpLine {
 	return lines
 }
 
+// wrapHelpBlocks turns logical shortcut rows into physical rows. The first
+// row keeps the key badge; later rows align under the description and carry
+// no badge. Headers, blank separators and trailing section blanks stay intact.
+func wrapHelpBlocks(blocks [][]helpLine, descWidth int) [][]helpLine {
+	wrapped := make([][]helpLine, 0, len(blocks))
+	for _, block := range blocks {
+		lines := make([]helpLine, 0, len(block))
+		for _, line := range block {
+			if line.blank || line.header != "" || line.desc == "" {
+				lines = append(lines, line)
+				continue
+			}
+			for i, part := range wrapHelpText(line.desc, descWidth) {
+				physical := helpLine{desc: part}
+				if i == 0 {
+					physical.key = line.key
+				} else {
+					physical.continuation = true
+				}
+				lines = append(lines, physical)
+			}
+		}
+		wrapped = append(wrapped, lines)
+	}
+	return wrapped
+}
+
+// wrapHelpText breaks on word boundaries using display-cell widths. A single
+// word longer than the available width is split on grapheme-cluster
+// boundaries, so descriptions are never replaced with an ellipsis.
+func wrapHelpText(text string, width int) []string {
+	if width <= 0 {
+		return []string{""}
+	}
+	if uniseg.StringWidth(text) <= width {
+		return []string{text}
+	}
+
+	var lines []string
+	var line strings.Builder
+	lineWidth := 0
+	flush := func() {
+		lines = append(lines, line.String())
+		line.Reset()
+		lineWidth = 0
+	}
+	for _, word := range strings.Fields(text) {
+		for _, chunk := range splitHelpWord(word, width) {
+			chunkWidth := uniseg.StringWidth(chunk)
+			if line.Len() > 0 && lineWidth+1+chunkWidth > width {
+				flush()
+			}
+			if line.Len() > 0 {
+				line.WriteByte(' ')
+				lineWidth++
+			}
+			line.WriteString(chunk)
+			lineWidth += chunkWidth
+		}
+	}
+	if line.Len() > 0 || len(lines) == 0 {
+		flush()
+	}
+	return lines
+}
+
+func splitHelpWord(word string, width int) []string {
+	var chunks []string
+	var chunk strings.Builder
+	used := 0
+	clusters := uniseg.NewGraphemes(word)
+	for clusters.Next() {
+		clusterWidth := clusters.Width()
+		if clusterWidth <= 0 {
+			clusterWidth = 1
+		}
+		if used > 0 && used+clusterWidth > width {
+			chunks = append(chunks, chunk.String())
+			chunk.Reset()
+			used = 0
+		}
+		chunk.WriteString(clusters.Str())
+		used += clusterWidth
+		if used >= width {
+			chunks = append(chunks, chunk.String())
+			chunk.Reset()
+			used = 0
+		}
+	}
+	if chunk.Len() > 0 {
+		chunks = append(chunks, chunk.String())
+	}
+	if len(chunks) == 0 {
+		chunks = append(chunks, "")
+	}
+	return chunks
+}
+
 func buildHelpView(cols, rows, top int) helpView {
 	blocks := helpBlocks()
 	contentRows := helpContentRows(cols, rows)
 	innerWidth := helpInnerWidth(cols, rows)
 
-	// Two readable columns on normal terminals; one scrollable column on
-	// narrow or short terminals. Sections are never split across columns.
-	maxColumns := min(2, max(1, (innerWidth+2)/30))
-	for n := maxColumns; n >= 2; n-- {
-		if columns, ok := packHelpBlocks(blocks, n, contentRows); ok {
-			lineCount := 0
-			for _, block := range blocks {
-				lineCount += len(block)
-			}
-			return helpView{
-				columns:     columns,
-				contentRows: contentRows,
-				lineCount:   lineCount,
+	// Two columns are allowed only when a complete badge + description fits in
+	// each column and every whole section fits vertically. Otherwise one column
+	// gets the full width, reserves a scrollbar column, and wraps descriptions
+	// into physical rows before scroll metrics are calculated.
+	if innerWidth >= helpTwoColumnMinWidth() {
+		colWidth := helpColumnWidth(innerWidth, 2)
+		badgeWidth := helpBadgeWidth(colWidth)
+		descWidth := helpDescriptionWidth(colWidth, badgeWidth)
+		if badgeWidth >= helpFullBadgeWidth() && descWidth >= maxHelpDescWidth() {
+			if columns, ok := packHelpBlocksOrdered(blocks, contentRows); ok {
+				lineCount := 0
+				for _, column := range columns {
+					lineCount = max(lineCount, len(column))
+				}
+				return helpView{
+					columns:     columns,
+					contentRows: contentRows,
+					width:       innerWidth,
+					colWidth:    colWidth,
+					badgeWidth:  badgeWidth,
+					descWidth:   descWidth,
+					gap:         helpColumnGap,
+					lineCount:   lineCount,
+				}
 			}
 		}
 	}
 
-	lines := flattenHelpBlocks(blocks)
+	width := helpContentWidth(cols, rows, true)
+	colWidth := helpColumnWidth(width, 1)
+	badgeWidth := helpBadgeWidth(colWidth)
+	descWidth := helpDescriptionWidth(colWidth, badgeWidth)
+	lines := flattenHelpBlocks(wrapHelpBlocks(blocks, descWidth))
 	maxTop := max(0, len(lines)-contentRows)
 	top = max(0, min(top, maxTop))
 	end := min(len(lines), top+contentRows)
 	visible := append([]helpLine(nil), lines[top:end]...)
 	return helpView{
-		columns:     [][]helpLine{visible},
-		contentRows: contentRows,
-		scrollable:  maxTop > 0,
-		top:         top,
-		maxTop:      maxTop,
-		lineCount:   len(lines),
+		columns:           [][]helpLine{visible},
+		contentRows:       contentRows,
+		width:             width,
+		colWidth:          colWidth,
+		badgeWidth:        badgeWidth,
+		descWidth:         descWidth,
+		scrollbarReserved: true,
+		scrollable:        maxTop > 0,
+		top:               top,
+		maxTop:            maxTop,
+		lineCount:         len(lines),
 	}
 }
 
@@ -394,38 +552,19 @@ func (c *compositor) drawHelp(frame *protocol.Frame, setCell helpSetCell, cols, 
 	putHelpText(setCell, x0+2, y1, titleWidth, helpFooter(view), c.chrome.help.muted, c.chrome.help.panelBG, 0)
 
 	innerX := x0 + 2
-	innerRight := x1 - 2
-	width := max(1, innerRight-innerX+1)
-	scrollX := -1
-	if view.scrollable {
-		width = max(1, width-1)
-		scrollX = innerRight
-		drawHelpScrollbar(setCell, scrollX, y0+1, view.contentRows, view, c.chrome.help)
+	if view.scrollbarReserved {
+		scrollX := innerX + view.width
+		if view.scrollable {
+			drawHelpScrollbar(setCell, scrollX, y0+1, view.contentRows, view, c.chrome.help)
+		}
 	}
-
-	columns := view.columns
-	if len(columns) == 0 {
-		return
-	}
-	gap := 2
-	if len(columns) > 1 && width < 2*10+gap {
-		columns = columns[:1]
-	}
-	colWidth := (width - gap*(len(columns)-1)) / len(columns)
-	if colWidth < 10 {
-		colWidth = width
-	}
-	badgeWidth := maxHelpKeyWidth() + 2
-	if badgeWidth+10 > colWidth {
-		badgeWidth = max(4, colWidth-10)
-	}
-	for i, lines := range columns {
-		x := innerX + i*(colWidth+gap)
+	for i, lines := range view.columns {
+		x := innerX + i*(view.colWidth+view.gap)
 		for j, line := range lines {
 			if j >= view.contentRows {
 				break
 			}
-			drawHelpLine(setCell, x, y0+1+j, colWidth, line, badgeWidth, c.chrome.help)
+			drawHelpLine(setCell, x, y0+1+j, view.colWidth, line, view.badgeWidth, c.chrome.help)
 		}
 	}
 }
@@ -486,14 +625,19 @@ func drawHelpLine(setCell helpSetCell, x, y, width int, line helpLine, badgeWidt
 		}
 		return
 	}
-	badgeWidth = min(badgeWidth, max(4, width-4))
+	descWidth := helpDescriptionWidth(width, badgeWidth)
+	if line.continuation {
+		if descWidth > 0 {
+			putHelpText(setCell, x+badgeWidth+helpDescriptionGap, y, descWidth, line.desc, h.fg, h.panelBG, 0)
+		}
+		return
+	}
 	for i := 0; i < badgeWidth; i++ {
 		setCell(x+i, y, ' ', h.keyFG, h.keyBG, protocol.StyleBold)
 	}
 	putHelpText(setCell, x+1, y, max(1, badgeWidth-2), fitHelpText(line.key, max(1, badgeWidth-2)), h.keyFG, h.keyBG, protocol.StyleBold)
-	descWidth := width - badgeWidth - 2
 	if descWidth > 0 {
-		putHelpText(setCell, x+badgeWidth+2, y, descWidth, fitHelpText(line.desc, descWidth), h.fg, h.panelBG, 0)
+		putHelpText(setCell, x+badgeWidth+helpDescriptionGap, y, descWidth, line.desc, h.fg, h.panelBG, 0)
 	}
 }
 
@@ -502,6 +646,16 @@ func maxHelpKeyWidth() int {
 	for _, sec := range helpSections {
 		for _, item := range sec.Items {
 			width = max(width, uniseg.StringWidth(item.Key))
+		}
+	}
+	return width
+}
+
+func maxHelpDescWidth() int {
+	width := 0
+	for _, sec := range helpSections {
+		for _, item := range sec.Items {
+			width = max(width, uniseg.StringWidth(item.Desc))
 		}
 	}
 	return width

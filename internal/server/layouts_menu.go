@@ -458,11 +458,9 @@ func (c *compositor) drawLayoutsMenu(frame *protocol.Frame, setCell helpSetCell,
 	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(footer, titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
 
 	innerX := x0 + 2
-	innerRight := x1 - 2
-	width := max(1, innerRight-innerX+1)
+	width := helpContentWidth(cols, rows, view.scrollable)
 	if view.scrollable {
-		width = max(1, width-1)
-		drawHelpScrollbar(setCell, innerRight, y0+1, view.contentRows, helpView{
+		drawHelpScrollbar(setCell, innerX+width, y0+1, view.contentRows, helpView{
 			contentRows: view.contentRows,
 			scrollable:  view.scrollable,
 			top:         view.top,

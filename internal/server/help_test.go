@@ -1,8 +1,11 @@
 package server
 
 import (
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/rivo/uniseg"
 
 	"github.com/demongiggle/qmm/internal/protocol"
 )
@@ -29,7 +32,7 @@ func TestPrefixQuestionOpensStyledHelp(t *testing.T) {
 	if !isExactBinding("?") {
 		t.Fatal("prefix ? is not registered")
 	}
-	s, c := newHelpServer(80, 24)
+	s, c := newHelpServer(120, 24)
 	fireBinding(s, c, "?")
 	if c.menu != menuHelp {
 		t.Fatal("prefix ? did not open help")
@@ -41,20 +44,25 @@ func TestPrefixQuestionOpensStyledHelp(t *testing.T) {
 	text := frameText(f)
 	for _, want := range []string{
 		"QMM HELP", "PREFIX: Ctrl-a",
-		"PANES", "WINDOWS", "LAYOUT", "SESSION", "MOUSE",
-		"C-a ?", "Show this help", "Esc/q close",
-		"C-a L", "Saved layouts",
-		"C-a z", "Floating zoom",
-		"C-a S-←/→", "Move left/right",
-		"Double-click", "Zoom / restore",
-		"Tab drag", "Reorder windows",
-		"Right-drag", "Move pane to tab",
-		"C-a &", "Kill session (y/n)",
-		"C-a |", "Split left/right", "C-a -", "Split top/bottom",
+		"PANES", "WINDOWS", "LAYOUT", "SESSION", "COPY MODE", "MOUSE",
+		"Esc/q close", "C-a Shift+s", "C-a Shift+l",
+		"C-a Shift+←/→", "C-a Ctrl+←/→/↑/↓", "C-a Ctrl+a",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("help frame missing %q:\n%s", want, text)
 		}
+	}
+	for _, sec := range helpSections {
+		for _, item := range sec.Items {
+			for _, want := range []string{item.Key, item.Desc} {
+				if !strings.Contains(text, want) {
+					t.Errorf("help frame missing full row %q:\n%s", want, text)
+				}
+			}
+		}
+	}
+	if strings.Contains(text, "…") {
+		t.Errorf("help frame truncated a row:\n%s", text)
 	}
 	if f.CursorVisible {
 		t.Error("help overlay should hide the pane cursor")
@@ -119,6 +127,10 @@ func TestHelpInputScrollsAndDismisses(t *testing.T) {
 	if want := min(2+page, maxTop); c.helpTop != want {
 		t.Fatalf("page down top = %d, want %d", c.helpTop, want)
 	}
+	s.handleHelpInput(c, []byte("G"))
+	if c.helpTop != maxTop {
+		t.Fatalf("End top = %d, want %d", c.helpTop, maxTop)
+	}
 	s.handleHelpInput(c, []byte("q"))
 	if c.menu == menuHelp {
 		t.Fatal("q did not close help")
@@ -135,6 +147,275 @@ func TestHelpOverlayClampsScrollOnSmallTerminal(t *testing.T) {
 	text := frameText(f)
 	if !strings.Contains(text, "q/Esc close") || !strings.Contains(text, "↑/↓") {
 		t.Fatalf("small help frame missing scroll hints:\n%s", text)
+	}
+}
+
+func TestOverlayMenusUseTerminalSizedBox(t *testing.T) {
+	sess := newTestSession()
+	menus := []struct {
+		kind  menuKind
+		title string
+	}{
+		{menuHelp, "QMM HELP"},
+		{menuSettings, "QMM SETTINGS"},
+		{menuSessions, "QMM SESSIONS"},
+		{menuLayouts, "QMM LAYOUTS"},
+	}
+	for _, size := range []struct{ cols, rows int }{{40, 10}, {80, 24}, {120, 40}} {
+		x0, y0, x1, y1 := helpBox(size.cols, size.rows)
+		if got, want := x1-x0+1, size.cols-2; got != want {
+			t.Errorf("box width at %dx%d = %d, want %d", size.cols, size.rows, got, want)
+		}
+		if got, want := y1-y0+1, size.rows-3; got != want {
+			t.Errorf("box height at %dx%d = %d, want %d", size.cols, size.rows, got, want)
+		}
+		if y1 >= size.rows-statusRows {
+			t.Errorf("box at %dx%d overlaps the status row", size.cols, size.rows)
+		}
+		for _, menu := range menus {
+			f := (&clientView{menuView: menuView{menu: menu.kind}}).compose(sess, size.cols, size.rows, true)
+			if got := cellAt(f, x0, y0).Ch; got != '╭' {
+				t.Errorf("%s top-left border at %dx%d = %q, want %q", menu.title, size.cols, size.rows, got, '╭')
+			}
+			if got := cellAt(f, x1, y1).Ch; got != '╯' {
+				t.Errorf("%s bottom-right border at %dx%d = %q, want %q", menu.title, size.cols, size.rows, got, '╯')
+			}
+			if !strings.Contains(frameText(f), menu.title) {
+				t.Errorf("%s missing its title at %dx%d", menu.title, size.cols, size.rows)
+			}
+		}
+	}
+}
+
+func TestHelpUsesOneColumnAt80WithCompleteRows(t *testing.T) {
+	view := buildHelpView(80, 24, 0)
+	if len(view.columns) != 1 {
+		t.Fatalf("columns at 80x24 = %d, want 1", len(view.columns))
+	}
+	if !view.scrollable || !view.scrollbarReserved {
+		t.Fatalf("80x24 help = scrollable:%v reserved:%v, want both true", view.scrollable, view.scrollbarReserved)
+	}
+	if view.descWidth < maxHelpDescWidth() {
+		t.Fatalf("description width = %d, want at least %d", view.descWidth, maxHelpDescWidth())
+	}
+
+	descriptions := map[string]bool{}
+	for _, sec := range helpSections {
+		for _, item := range sec.Items {
+			descriptions[item.Desc] = true
+		}
+	}
+	for _, line := range view.columns[0] {
+		if line.continuation {
+			t.Fatalf("unexpected wrapped row at 80x24: %+v", line)
+		}
+		if line.desc != "" && !descriptions[line.desc] {
+			t.Fatalf("visible description %q is not a complete help description", line.desc)
+		}
+		if uniseg.StringWidth(line.desc) > view.descWidth {
+			t.Fatalf("visible description %q exceeds width %d", line.desc, view.descWidth)
+		}
+	}
+
+	text := frameText((&clientView{menuView: menuView{menu: menuHelp}}).compose(newTestSession(), 80, 24, true))
+	if strings.Contains(text, "…") {
+		t.Errorf("80x24 help truncated a description:\n%s", text)
+	}
+	if !strings.Contains(text, "↑/↓") {
+		t.Errorf("80x24 help missing scroll hint:\n%s", text)
+	}
+}
+
+func TestHelpUsesTwoColumnsOnlyWhenEveryRowFits(t *testing.T) {
+	if helpInnerWidth(80, 24) >= helpTwoColumnMinWidth() {
+		t.Fatal("80-column terminal unexpectedly has enough inner width for two full rows")
+	}
+	cols := minCols
+	for helpInnerWidth(cols, 24) < helpTwoColumnMinWidth() {
+		cols++
+	}
+
+	narrow := buildHelpView(cols-1, 24, 0)
+	if len(narrow.columns) != 1 {
+		t.Fatalf("columns just below threshold = %d, want 1", len(narrow.columns))
+	}
+	wide := buildHelpView(cols, 24, 0)
+	if len(wide.columns) != 2 {
+		t.Fatalf("columns at threshold = %d, want 2", len(wide.columns))
+	}
+	if wide.scrollable || wide.scrollbarReserved {
+		t.Fatal("two-column help unexpectedly reserved a scrollbar")
+	}
+	minColumnWidth := helpFullBadgeWidth() + helpDescriptionGap + maxHelpDescWidth()
+	if wide.colWidth < minColumnWidth || wide.descWidth < maxHelpDescWidth() {
+		t.Fatalf("two-column geometry = col:%d desc:%d, want at least col:%d desc:%d",
+			wide.colWidth, wide.descWidth, minColumnWidth, maxHelpDescWidth())
+	}
+
+	text := frameText((&clientView{menuView: menuView{menu: menuHelp}}).compose(newTestSession(), cols, 24, true))
+	for _, sec := range helpSections {
+		for _, item := range sec.Items {
+			for _, want := range []string{item.Key, item.Desc} {
+				if !strings.Contains(text, want) {
+					t.Errorf("two-column help missing full row %q:\n%s", want, text)
+				}
+			}
+		}
+	}
+	if strings.Contains(text, "…") {
+		t.Errorf("two-column help truncated a row:\n%s", text)
+	}
+}
+
+func TestHelpTwoColumnsBalanceSectionsOnTallTerminal(t *testing.T) {
+	view := buildHelpView(120, 40, 0)
+	if len(view.columns) != 2 {
+		t.Fatalf("columns at 120x40 = %d, want 2", len(view.columns))
+	}
+	headers := func(lines []helpLine) []string {
+		var found []string
+		for _, line := range lines {
+			if line.header != "" {
+				found = append(found, line.header)
+			}
+		}
+		return found
+	}
+	if got, want := strings.Join(headers(view.columns[0]), "|"), "PANES|WINDOWS|LAYOUT"; got != want {
+		t.Errorf("left column headers = %q, want %q", got, want)
+	}
+	if got, want := strings.Join(headers(view.columns[1]), "|"), "SESSION|COPY MODE|MOUSE (NO PREFIX)"; got != want {
+		t.Errorf("right column headers = %q, want %q", got, want)
+	}
+}
+
+func TestHelpResizeRecomputesColumnsAndClampsScroll(t *testing.T) {
+	sess := newTestSession()
+	comp := &clientView{menuView: menuView{menu: menuHelp, helpTop: 999}}
+	small := comp.compose(sess, 80, 24, true)
+	_, smallMax := helpScrollMetrics(80, 24)
+	if !small.Full || comp.helpTop != smallMax {
+		t.Fatalf("80x24 resize = full:%v top:%d, want true:%d", small.Full, comp.helpTop, smallMax)
+	}
+	if got := len(buildHelpView(80, 24, comp.helpTop).columns); got != 1 {
+		t.Fatalf("80x24 columns = %d, want 1", got)
+	}
+
+	wide := comp.compose(sess, 120, 40, true)
+	if !wide.Full || comp.helpTop != 0 {
+		t.Fatalf("120x40 resize = full:%v top:%d, want true:0", wide.Full, comp.helpTop)
+	}
+	if got := len(buildHelpView(120, 40, 0).columns); got != 2 {
+		t.Fatalf("120x40 columns = %d, want 2", got)
+	}
+
+	comp.helpTop = 999
+	back := comp.compose(sess, 80, 24, true)
+	if !back.Full || comp.helpTop != smallMax {
+		t.Fatalf("resize back = full:%v top:%d, want true:%d", back.Full, comp.helpTop, smallMax)
+	}
+}
+
+func TestWrapHelpTextUsesDisplayWidth(t *testing.T) {
+	cases := []struct {
+		name, text string
+		width      int
+		want       string
+	}{
+		{"word boundaries", "Divider resize / text select", 13, "Divider|resize / text|select"},
+		{"single line", "Short", 20, "Short"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := wrapHelpText(tc.text, tc.width)
+			if strings.Join(got, "|") != tc.want {
+				t.Fatalf("wrapped %q = %q, want %q", tc.text, strings.Join(got, "|"), tc.want)
+			}
+			assertHelpWrapWidths(t, got, tc.width)
+		})
+	}
+
+	longWord := wrapHelpText("unbreakable", 4)
+	if strings.Join(longWord, "") != "unbreakable" {
+		t.Fatalf("long word split = %q, want no lost characters", longWord)
+	}
+	assertHelpWrapWidths(t, longWord, 4)
+
+	wideGlyphs := wrapHelpText("界界界", 4)
+	if strings.Join(wideGlyphs, "") != "界界界" {
+		t.Fatalf("wide glyph split = %q, want no lost characters", wideGlyphs)
+	}
+	assertHelpWrapWidths(t, wideGlyphs, 4)
+}
+
+func assertHelpWrapWidths(t *testing.T, lines []string, width int) {
+	t.Helper()
+	for _, line := range lines {
+		if strings.Contains(line, "…") {
+			t.Fatalf("wrapped line %q contains an ellipsis", line)
+		}
+		if got := uniseg.StringWidth(line); got > width {
+			t.Fatalf("wrapped line %q has width %d, want <= %d", line, got, width)
+		}
+	}
+}
+
+func TestHelpWrapsDescriptionsAndCountsPhysicalRows(t *testing.T) {
+	view := buildHelpView(40, 10, 0)
+	if len(view.columns) != 1 || !view.scrollable {
+		t.Fatalf("40x10 help = columns:%d scrollable:%v, want 1:true", len(view.columns), view.scrollable)
+	}
+	if view.descWidth >= maxHelpDescWidth() {
+		t.Fatalf("description width = %d, want less than %d", view.descWidth, maxHelpDescWidth())
+	}
+	logicalRows := len(flattenHelpBlocks(helpBlocks()))
+	if view.lineCount <= logicalRows {
+		t.Fatalf("lineCount = %d, want more than %d logical rows after wrapping", view.lineCount, logicalRows)
+	}
+	page, maxTop := helpScrollMetrics(40, 10)
+	if page != max(1, view.contentRows) || maxTop != view.maxTop {
+		t.Fatalf("scroll metrics = page:%d maxTop:%d, want page:%d maxTop:%d",
+			page, maxTop, max(1, view.contentRows), view.maxTop)
+	}
+	if footer := helpFooter(view); !strings.Contains(footer, "/"+strconv.Itoa(view.lineCount)) {
+		t.Fatalf("footer %q does not count %d physical rows", footer, view.lineCount)
+	}
+
+	foundWrappedDrag := false
+	for top := 0; top <= maxTop && !foundWrappedDrag; top++ {
+		scrolled := buildHelpView(40, 10, top)
+		lines := scrolled.columns[0]
+		for i, line := range lines {
+			if line.key != "Drag" || i+1 >= len(lines) || !lines[i+1].continuation {
+				continue
+			}
+			foundWrappedDrag = true
+			sess := newTestSession()
+			ch := sess.opts().chrome().help
+			comp := &clientView{menuView: menuView{menu: menuHelp, helpTop: top}}
+			f := comp.compose(sess, 40, 10, true)
+			if comp.helpTop != top {
+				t.Fatalf("helpTop = %d, want %d", comp.helpTop, top)
+			}
+			text := frameText(f)
+			if strings.Contains(text, "…") {
+				t.Fatalf("wrapped help frame contains an ellipsis:\n%s", text)
+			}
+			x0, y0, _, _ := helpBox(40, 10)
+			descX := x0 + 2 + scrolled.badgeWidth + helpDescriptionGap
+			continuationY := y0 + 1 + i + 1
+			wantRune := []rune(lines[i+1].desc)[0]
+			if got := cellAt(f, descX, continuationY).Ch; got != wantRune {
+				t.Fatalf("continuation at x=%d = %q, want %q", descX, got, wantRune)
+			}
+			if got := cellAt(f, x0+2, continuationY).BG; got == ch.keyBG {
+				t.Fatal("continuation row unexpectedly drew a key badge")
+			}
+			break
+		}
+	}
+	if !foundWrappedDrag {
+		t.Fatal("no scroll position exposed a wrapped Drag description")
 	}
 }
 

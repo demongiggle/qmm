@@ -54,9 +54,9 @@ status bar), toggle back with `Ctrl-a` `z` again, open a new window with
 | :--- | :--- |
 | **A session that stays alive** | A detached server owns the PTYs and terminal state. `Ctrl-a` `d` disconnects; `qmm attach` brings every pane and window back. |
 | **Layouts that follow your work** | Split panes left/right or top/bottom into a binary tree, resize by dragging a divider or with repeatable Ctrl-arrow keys, and land directly in every newly created pane or window. |
-| **Layouts you can keep** | Save the active window's pane tree and each pane's running command as a named template; `Ctrl-a` `L` restores it into a new window or deletes it. |
+| **Layouts you can keep** | Save the active window's pane tree and each pane's running command as a named template; `Ctrl-a` `Shift+l` restores it into a new window or deletes it. |
 | **Windows with context built in** | A status bar highlights the active window with `*`, flags zoom with `Z`, and can name windows automatically after the foreground process. |
-| **Navigation without a detour** | `Ctrl-a` `o` cycles panes, `Ctrl-a` `q` overlays large pane numbers for instant jumps, and `Ctrl-a` `Ctrl-a` sends a literal Ctrl-a to the application. |
+| **Navigation without a detour** | `Ctrl-a` `o` cycles panes, `Ctrl-a` `q` overlays large pane numbers for instant jumps, and `Ctrl-a` `Ctrl+a` sends a literal Ctrl-a to the application. |
 | **Mouse-ready, keyboard-complete** | Click to focus, double-click to zoom, drag a status-bar tab to reorder windows, click a tab to switch windows, or drag a divider to resize. Every core action also has a keyboard path. |
 | **Focus without losing the big picture** | Floating zoom lifts the active pane above the split layout, centered with at least a 2% margin. Toggle it again and the original layout returns. |
 | **History you can search and copy** | `Ctrl-a` `[` opens a vim-keyed copy mode inside the active pane's scrollback while the rest of the layout stays visible, or drag with the mouse to select a pane's text directly without leaving the live view; copy with `Ctrl-Y` (configurable) to the host clipboard and qmm's paste buffer, then paste with `Ctrl-a` `]`. |
@@ -177,21 +177,21 @@ Your shells, windows, and layout are still there.
 | `Ctrl-a` `c` | New window |
 | `Ctrl-a` `n` / `p` | Next / previous window |
 | `Ctrl-a` `l` | Back to last window |
-| `Ctrl-a` `Shift-←/→` | Move active window one slot (stops at either end) |
+| `Ctrl-a` `Shift+←/→` | Move active window one slot (stops at either end) |
 | `Ctrl-a` `0`–`9` | Switch to window number (two digits wait briefly) |
 | `Ctrl-a` `o` | Cycle to next pane |
 | `Ctrl-a` `q` | Show pane numbers / jump to pane |
 | `Ctrl-a` `m` | Move active pane to another window (preview with `←`/`→`, `c` new, `Enter` confirm) |
 | `Ctrl-a` `s` | Open categorized settings |
-| `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
+| `Ctrl-a` `Shift+l` | Saved layouts (restore / save / delete) |
 | `Ctrl-a` `x` | Close current pane |
 | `Ctrl-a` `&` | Shut down session (confirm) |
 | `Ctrl-a` `z` | Toggle floating pane zoom |
 | `Ctrl-a` `[` | Enter scrollback / copy mode |
 | `Ctrl-a` `]` | Paste the last copied text |
 | `Ctrl-a` `d` | Detach; the session keeps running |
-| `Ctrl-a` `Ctrl-←/→/↑/↓` | Resize pane (repeatable) |
-| `Ctrl-a` `Ctrl-a` | Send a literal `Ctrl-a` to the app |
+| `Ctrl-a` `Ctrl+←/→/↑/↓` | Resize pane (repeatable) |
+| `Ctrl-a` `Ctrl+a` | Send a literal `Ctrl-a` to the app |
 | `Ctrl-a` `?` | Show categorized key help |
 
 The split keys match the divider they draw: `|` separates left/right panes
@@ -199,14 +199,14 @@ and `-` separates top/bottom panes. New panes and windows take focus
 immediately, so the next keystrokes go to the shell you just opened.
 
 Window tabs can be reordered by dragging them with the mouse or with
-`Ctrl-a` `Shift-←/→`. A drop inserts the grabbed tab at the boundary under the
+`Ctrl-a` `Shift+←/→`. A drop inserts the grabbed tab at the boundary under the
 pointer, and qmm renumbers every window densely `0..N-1` to match the new
 order; the active window and `Ctrl-a` `l` last-window pointer follow their
 windows. Numeric jumps use the new numbers. A plain tab click switches windows
 when released, while dragging an inactive tab does not select it. The order
 lives in the running session, so detach/reattach keeps it but a server restart
 does not. Some terminals consume Shift-arrow chords themselves; configure the
-host terminal to pass them through if `Ctrl-a` `Shift-←/→` does nothing.
+host terminal to pass them through if `Ctrl-a` `Shift+←/→` does nothing.
 
 ### Fast, precise pane movement
 
@@ -221,7 +221,7 @@ waits briefly: type the next digit, press Enter to accept the first digit, or
 wait for automatic selection. Jumping to a hidden pane while zoomed restores
 the split layout.
 
-Ctrl-arrow resize keys are repeatable: after `Ctrl-a` `Ctrl-→`, keep Ctrl held
+Ctrl-arrow resize keys are repeatable: after `Ctrl-a` `Ctrl+→`, keep Ctrl held
 and press another arrow within half a second to resize again without another
 prefix. A different Ctrl-arrow works in the same repeat window; any other
 key, a new prefix, or the timeout ends it and returns Ctrl-arrow input to
@@ -230,9 +230,14 @@ the pane.
 ### Help and settings, right where you work
 
 `Ctrl-a` `?` opens a categorized, color-coded cheatsheet for pane, window,
-layout, session, and mouse commands. On short terminals, scroll with `↑` /
-`↓`, `PgUp` / `PgDn`, or `j` / `k`; press `Esc`, `q`, or almost any other key
-to close it. The menu is local to the attached client.
+layout, session, and mouse commands. Shift and Ctrl modifiers are spelled out
+so uppercase keys cannot be confused with their lowercase bindings. The help,
+settings, sessions, and saved-layout menus use nearly the full terminal width
+and height. Help shows two columns only when every complete key and description
+fits on one line; on shorter or narrower terminals it uses one scrollable
+column and wraps long descriptions. Scroll with `↑` / `↓`, `PgUp` / `PgDn`, or
+`j` / `k`; press `Esc`, `q`, or almost any other key to close it. The menu is
+local to the attached client.
 
 `Ctrl-a` `s` opens a categorized, scrollable settings page. Use `↑` / `↓`
 (or `j` / `k`), `PgUp` / `PgDn`, `Home` / `End`, or `g` / `G` to move; press
@@ -309,9 +314,9 @@ client.
 
 ### Saved layouts
 
-`Ctrl-a` `L` opens the saved-layout menu for the attached client. A layout is a
-reusable template for one window: its split tree plus each pane's foreground
-command line and working directory at save time.
+`Ctrl-a` `Shift+l` opens the saved-layout menu for the attached client. A
+layout is a reusable template for one window: its split tree plus each pane's
+foreground command line and working directory at save time.
 
 - `s`, or Enter on **+ Save current window**, prompts for a name. Names use
   letters, digits, `.`, `_`, and `-` (up to 32 characters). Enter with an empty
@@ -321,8 +326,8 @@ command line and working directory at save time.
   active; the current window is untouched. The new window is named after the
   layout and keeps that name instead of automatic process renaming.
 - `d` deletes the selected saved layout after `y/n` confirmation.
-- `q`, `Esc`, `Ctrl-c`, or `Ctrl-a` `L` closes the menu; on short terminals the
-  list scrolls like help and settings.
+- `q`, `Esc`, `Ctrl-c`, or `Ctrl-a` `Shift+l` closes the menu; on short
+  terminals the list scrolls like help and settings.
 
 Each pane restores its foreground command (the full argv) in its saved working
 directory. Idle shell panes reopen `$SHELL -l` in the saved directory instead.
@@ -543,9 +548,10 @@ QMM_SOCKET_DIR=$(mktemp -d) script -qec ./qmm /tmp/qmm.log
 - [ ] drag a border: the pane resizes live and stays after detach/reattach
 - [ ] right-drag a pane onto another window's tab: the pane moves on release, and left-dragging across the same tab selects text
 - [ ] `Ctrl-a c` opens and focuses a window; `Ctrl-a n` / `p` switch; status bar updates
-- [ ] `Ctrl-a Shift-Left/Right` moves the active window and stops at the first/last tab; `0-9`, `n` / `p`, and `l` follow the new dense numbering
+- [ ] `Ctrl-a Shift+Left/Right` moves the active window and stops at the first/last tab; `0-9`, `n` / `p`, and `l` follow the new dense numbering
 - [ ] type in a pane, `Ctrl-a d` detaches, `qmm attach` restores with the pane intact
-- [ ] `Ctrl-a ?` opens the categorized help menu; `Esc` / `q` closes it; pane input resumes
+- [ ] `Ctrl-a ?` opens the categorized help menu; wide terminals show two full-width columns, narrow
+  terminals wrap and scroll, and `Esc` / `q` closes it; pane input resumes
 - [ ] `Ctrl-a [` shows scrollback after `seq 1 50`; `h/j/k/l`, `w/b`, `gg/G`, `Ctrl-u/Ctrl-d`, and `/search` move the cursor
 - [ ] `v` / `V` / `Ctrl-v` highlight a selection; `y` copies it, `q` quits without copying
 - [ ] after `y`, the host paste shortcut pastes the text in another app (OSC 52); `Ctrl-a ]` types it back into the pane
@@ -556,7 +562,7 @@ QMM_SOCKET_DIR=$(mktemp -d) script -qec ./qmm /tmp/qmm.log
 - [ ] settings changes survive a server restart; external TOML edits take effect after `r` / `Ctrl-r` and update all attached clients
 - [ ] a broken config file produces a timestamped `.bak`, a fresh default, a first-client warning dialog, and a `server.log` entry
 - [ ] `Ctrl-a &` opens shutdown confirmation; `n` / `Esc` cancels; `y` ends the server
-- [ ] `Ctrl-a Ctrl-Left/Right/Up/Down` resizes; holding Ctrl and repeating the arrow resizes without another prefix
+- [ ] `Ctrl-a Ctrl+Left/Right/Up/Down` resizes; holding Ctrl and repeating the arrow resizes without another prefix
 - [ ] kill the pane (`Ctrl-a x`): window closes; killing the last pane quits everything
 - [ ] `qmm kill-server` from another terminal shuts the session down
 - [ ] two attached clients: the smaller terminal wins (min-size); closing it grows the other to full size

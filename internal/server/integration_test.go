@@ -926,7 +926,7 @@ func TestHelpMenuViaPrefix(t *testing.T) {
 	go func() { runErr <- Run(cfg) }()
 	waitSocket(t, sock)
 
-	c := dial(t, sock, 80, 24)
+	c := dial(t, sock, 120, 24)
 	_ = c.recv() // Welcome
 	_ = c.recvFrame()
 

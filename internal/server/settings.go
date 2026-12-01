@@ -709,13 +709,9 @@ func (c *compositor) drawSettings(frame *protocol.Frame, setCell helpSetCell, co
 	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(settingsFooter(view), titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
 
 	innerX := x0 + 2
-	innerRight := x1 - 2
-	width := max(1, innerRight-innerX+1)
-	scrollX := -1
+	width := helpContentWidth(cols, rows, view.scrollable)
 	if view.scrollable {
-		width = max(1, width-1)
-		scrollX = innerRight
-		drawHelpScrollbar(setCell, scrollX, y0+1, view.contentRows, helpView{
+		drawHelpScrollbar(setCell, innerX+width, y0+1, view.contentRows, helpView{
 			contentRows: view.contentRows,
 			scrollable:  view.scrollable,
 			top:         view.top,
