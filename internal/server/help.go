@@ -11,8 +11,8 @@ import (
 
 // helpItem is one shortcut in the prefix-key cheatsheet. Keys are shown as
 // the complete sequence where useful; mouse shortcuts intentionally omit the
-// prefix. Ambiguous Shift and Ctrl chords are spelled out; `L` remains the
-// uppercase saved-layout key. Descriptions wrap on narrow panels.
+// prefix. Shift and Ctrl arrow chords are spelled out; `S` and `L` remain the
+// uppercase sessions and saved-layout keys. Descriptions wrap on narrow panels.
 type helpItem struct {
 	Key  string
 	Desc string
@@ -56,7 +56,7 @@ var helpSections = []helpSection{
 	{
 		Title: "Session",
 		Items: []helpItem{
-			{"C-a Shift+s", "Sessions (switch / new)"},
+			{"C-a S", "Sessions (switch / new)"},
 			{"C-a &", "Kill session (y/n)"},
 			{"C-a d", "Detach"},
 			{"C-a Ctrl+a", "Send literal ^A"},

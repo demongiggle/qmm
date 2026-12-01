@@ -183,6 +183,7 @@ Your shells, windows, and layout are still there.
 | `Ctrl-a` `q` | Show pane numbers / jump to pane |
 | `Ctrl-a` `m` | Move active pane to another window (preview with `←`/`→`, `c` new, `Enter` confirm) |
 | `Ctrl-a` `s` | Open categorized settings |
+| `Ctrl-a` `S` | Sessions (switch / new) |
 | `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
 | `Ctrl-a` `x` | Close current pane |
 | `Ctrl-a` `&` | Shut down session (confirm) |
@@ -230,16 +231,16 @@ the pane.
 ### Help and settings, right where you work
 
 `Ctrl-a` `?` opens a categorized, color-coded cheatsheet for pane, window,
-layout, session, and mouse commands. Ambiguous Shift and Ctrl chords are
-spelled out; the saved-layout key stays `L`. Settings, sessions, and
-saved-layout menus keep the original 78×22 cap, while help uses a
-content-sized panel: large enough for two complete columns on wide terminals,
-with extra rows for wrapping, but still centered with margins. Help shows two
-columns only when every complete key and description fits on one line; on
-shorter or narrower terminals it uses one scrollable column and wraps long
-descriptions. Scroll with `↑` / `↓`, `PgUp` / `PgDn`, or `j` / `k`; press
-`Esc`, `q`, or almost any other key to close it. The menu is local to the
-attached client.
+layout, session, and mouse commands. Modifier names are spelled out for
+arrow chords and `Ctrl+a`; uppercase `S` and `L` remain the sessions and
+saved-layout keys. Settings, sessions, and saved-layout menus keep the
+original 78×22 cap, while help uses a content-sized panel: large enough for
+two complete columns on wide terminals, with extra rows for wrapping, but
+still centered with margins. Help shows two columns only when every complete
+key and description fits on one line; on shorter or narrower terminals it
+uses one scrollable column and wraps long descriptions. Scroll with `↑` /
+`↓`, `PgUp` / `PgDn`, or `j` / `k`; press `Esc`, `q`, or almost any other
+key to close it. The menu is local to the attached client.
 
 `Ctrl-a` `s` opens a categorized, scrollable settings page. Use `↑` / `↓`
 (or `j` / `k`), `PgUp` / `PgDn`, `Home` / `End`, or `g` / `G` to move; press

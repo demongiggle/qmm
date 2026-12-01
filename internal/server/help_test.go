@@ -45,7 +45,7 @@ func TestPrefixQuestionOpensStyledHelp(t *testing.T) {
 	for _, want := range []string{
 		"QMM HELP", "PREFIX: Ctrl-a",
 		"PANES", "WINDOWS", "LAYOUT", "SESSION", "COPY MODE", "MOUSE",
-		"Esc/q close", "C-a Shift+s", "C-a L",
+		"Esc/q close", "C-a S", "C-a L",
 		"C-a Shift+←/→", "C-a Ctrl+←/→/↑/↓", "C-a Ctrl+a",
 	} {
 		if !strings.Contains(text, want) {
@@ -63,6 +63,9 @@ func TestPrefixQuestionOpensStyledHelp(t *testing.T) {
 	}
 	if strings.Contains(text, "…") {
 		t.Errorf("help frame truncated a row:\n%s", text)
+	}
+	if strings.Contains(text, "Shift+s") {
+		t.Errorf("help frame uses expanded sessions key:\n%s", text)
 	}
 	if f.CursorVisible {
 		t.Error("help overlay should hide the pane cursor")
