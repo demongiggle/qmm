@@ -415,16 +415,17 @@ centered zoom overlay, or double-click the floating pane to restore the
 layout. Click a window name in the status bar to switch windows, drag a
 border between panes to resize live, or drag a status-bar tab to reorder
 windows (only the dragging client sees the insertion marker, and the new order
-commits on release). Drag from a pane down onto another window's tab on the
-status bar to preview and move that pane into the target window (release off
-the tabs to cancel). Scrolling the wheel enters copy mode and moves through the
+commits on release). Hold the right mouse button inside a pane and drag onto
+another window's tab to preview the move. Release there to drop the pane or
+release anywhere else to cancel. Use `Ctrl-a` `m` if your terminal intercepts
+right-button input. Scrolling the wheel enters copy mode and moves through the
 active pane's scrollback; see
 [Scrollback and vim-style copy mode](#scrollback-and-vim-style-copy-mode).
 If help, settings, or pane numbers are open, a wheel event dismisses that
 overlay instead. While copy mode is open, a press outside its pane leaves copy
 mode and then focuses, selects, drags, or switches windows as usual.
 
-Drag across text in a pane to select it. The moment the pointer leaves the
+Left-drag across text in a pane to select it. The moment the pointer leaves the
 cell it started in, qmm draws a character-wise selection over a frozen
 snapshot of that pane, so the highlight stays put while output keeps arriving.
 The selection is not a mode: it never takes the keyboard and never blocks other
@@ -540,6 +541,7 @@ QMM_SOCKET_DIR=$(mktemp -d) script -qec ./qmm /tmp/qmm.log
 - [ ] click a pane to focus it; click a window name in the status bar to switch windows
 - [ ] drag a status-bar tab: an insertion marker appears only on that client, the drop reorders the tabs, and a plain click still switches windows
 - [ ] drag a border: the pane resizes live and stays after detach/reattach
+- [ ] right-drag a pane onto another window's tab: the pane moves on release, and left-dragging across the same tab selects text
 - [ ] `Ctrl-a c` opens and focuses a window; `Ctrl-a n` / `p` switch; status bar updates
 - [ ] `Ctrl-a Shift-Left/Right` moves the active window and stops at the first/last tab; `0-9`, `n` / `p`, and `l` follow the new dense numbering
 - [ ] type in a pane, `Ctrl-a d` detaches, `qmm attach` restores with the pane intact
@@ -564,6 +566,7 @@ QMM_SOCKET_DIR=$(mktemp -d) script -qec ./qmm /tmp/qmm.log
 Mouse events can be injected without a real mouse (SGR 1006): press at
 (col,row) is `ESC [ < 0 ; COL ; ROW M`, release is `... m`, and motion with
 the button held is `... 32 ; COL ; ROW M` (coordinates are 1-based).
+For the right button, use `2` for press and release and `34` for motion.
 
 </details>
 

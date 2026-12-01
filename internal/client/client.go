@@ -164,12 +164,14 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 		case ev := <-events:
 			switch ev := ev.(type) {
 			case *tcell.EventResize:
+				c.cancelPaneMove()
 				c.cols, c.rows = ev.Size()
 				screen.Sync()
 				_ = c.codec.Send(protocol.Resize{Cols: c.cols, Rows: c.rows})
 			case *tcell.EventKey:
 				debugLog("key: key=%v rune=%q mods=%v", ev.Key(), ev.Rune(), ev.Modifiers())
 				if b := encodeKey(ev); len(b) > 0 {
+					c.cancelPaneMove()
 					debugLog("send Input: % x", b)
 					_ = c.codec.Send(protocol.Input{Data: b})
 				}

@@ -396,16 +396,19 @@ func (s *Server) handleMovePanePreview(c *clientConn, paneID, targetIdx int) {
 }
 
 func (s *Server) handleMovePaneCommit(c *clientConn, paneID, targetIdx int) {
+	mv := c.paneMove
+	if mv == nil || mv.mode != paneMoveMouse || mv.paneID != paneID {
+		return
+	}
 	if s.sess == nil {
 		s.handleMovePaneCancel(c)
 		return
 	}
 	w := s.activeWindow()
-	if w == nil || w.tree == nil || !w.tree.Has(paneID) || !s.sess.validMoveTarget(paneID, w.index, targetIdx) {
+	if w == nil || w.index != mv.sourceWindow || !s.sess.validMoveTarget(paneID, w.index, targetIdx) ||
+		!s.commitPaneMove(paneID, targetIdx) {
 		s.handleMovePaneCancel(c)
-		return
 	}
-	s.commitPaneMove(paneID, targetIdx)
 }
 
 func (s *Server) handleMovePaneCancel(c *clientConn) {

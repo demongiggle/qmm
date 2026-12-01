@@ -126,7 +126,8 @@ New panes and windows take focus as soon as they are created.
 
 Mouse: click a pane to focus it, double-click it to toggle floating zoom,
 click a window name in the status bar to switch windows, drag a pane border
-to resize. Help is scrollable on short terminals with ↑/↓ or PgUp/PgDn.
+to resize, or right-drag a pane to another window's tab to move it.
+Help is scrollable on short terminals with ↑/↓ or PgUp/PgDn.
 
 Config: $XDG_CONFIG_HOME/qmm/config.toml (or ~/.config/qmm/config.toml).
 Set QMM_CONFIG to override the full file path; settings changes save

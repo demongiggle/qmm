@@ -286,7 +286,9 @@ func TestMouseMovePreviewClearsSelectionKeepsTabPositionsAndCommits(t *testing.T
 
 func TestMouseMoveCancelAndInterruption(t *testing.T) {
 	s, c := newMovePaneTestServer(80, 24)
-	s.handleClientMessage(clientMsg{c, protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: 1}})
+	preview := protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: 1}
+	drop := protocol.ActionMovePaneCommit{PaneID: 1, TargetWindow: 1}
+	s.handleClientMessage(clientMsg{c, preview})
 	if c.paneMove == nil {
 		t.Fatal("expected preview")
 	}
@@ -296,10 +298,30 @@ func TestMouseMoveCancelAndInterruption(t *testing.T) {
 	}
 
 	// Keyboard input interrupts an active mouse drag preview.
-	s.handleClientMessage(clientMsg{c, protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: 1}})
+	s.handleClientMessage(clientMsg{c, preview})
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("a")}})
 	if c.paneMove != nil {
 		t.Fatal("keyboard input did not interrupt mouse pane-move preview")
+	}
+	s.handleClientMessage(clientMsg{c, drop})
+	if s.sess.active != 0 || !s.sess.windows[0].tree.Has(1) {
+		t.Fatal("drop committed after the preview was interrupted")
+	}
+}
+
+func TestMouseMoveDragLeavesCopyMode(t *testing.T) {
+	s, c := newMovePaneTestServer(80, 24)
+	s.openCopyMode(c, 0)
+	if c.copyMode == nil {
+		t.Fatal("expected copy mode to open")
+	}
+	s.handleClientMessage(clientMsg{c, protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: protocol.MoveTargetNone}})
+	if c.copyMode != nil || c.paneMove == nil || c.paneMove.hasTarget {
+		t.Fatalf("initial mouse preview: copy mode = %+v, pane move = %+v", c.copyMode, c.paneMove)
+	}
+	s.handleClientMessage(clientMsg{c, protocol.ActionMovePaneCommit{PaneID: 1, TargetWindow: 1}})
+	if s.sess.active != 1 || !s.sess.windows[1].tree.Has(1) {
+		t.Fatal("drop did not move the pane into window 1")
 	}
 }
 

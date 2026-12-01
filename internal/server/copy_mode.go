@@ -400,7 +400,7 @@ func (s *Server) copyModeConsumesAction(c *clientConn, action any) bool {
 		}
 	case protocol.ActionSelectWindow, protocol.ActionDragStart, protocol.ActionTogglePaneZoom,
 		protocol.ActionWindowDragStart, protocol.ActionWindowDragUpdate,
-		protocol.ActionWindowDragEnd, protocol.ActionWindowDragCancel:
+		protocol.ActionWindowDragEnd, protocol.ActionWindowDragCancel, protocol.ActionMovePanePreview:
 		s.closeCopyMode(c)
 	default:
 		return true

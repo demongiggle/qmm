@@ -4,8 +4,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gdamore/tcell/v2"
+
 	"github.com/demongiggle/qmm/internal/protocol"
 )
+
+func (f *mouseFixture) rightDown(x, y int) {
+	f.attach.handleMouse(tcell.NewEventMouse(x, y, tcell.ButtonSecondary, tcell.ModNone))
+}
 
 func multiTabFrame(cols, rows int) protocol.Frame {
 	return protocol.Frame{
@@ -25,53 +31,43 @@ func multiTabFrame(cols, rows int) protocol.Frame {
 	}
 }
 
-func TestDragPaneOntoNonActiveTabPreviewsAndCommits(t *testing.T) {
+func TestRightDragPaneOntoNonActiveTabPreviewsAndCommits(t *testing.T) {
 	f := newMouseFixture(t, 80, 24, multiTabFrame(80, 24))
 
-	f.press(10, 5)
-	if msg, ok := f.nextAction().(protocol.ActionFocus); !ok || msg.X != 10 || msg.Y != 5 {
-		t.Fatalf("press = %#v, want ActionFocus{10,5}", msg)
-	}
-	f.dragTo(12, 8)
-	if msg, ok := f.nextAction().(protocol.ActionSelectStart); !ok {
-		t.Fatalf("in-pane drag = %#v, want ActionSelectStart", msg)
-	}
-	if msg, ok := f.nextAction().(protocol.ActionSelectUpdate); !ok {
-		t.Fatalf("in-pane drag update = %#v, want ActionSelectUpdate", msg)
+	f.rightDown(50, 5) // unfocused pane 2
+	f.rightDown(52, 8)
+	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 2 || msg.TargetWindow != protocol.MoveTargetNone {
+		t.Fatalf("in-pane drag = %#v, want ActionMovePanePreview{2, MoveTargetNone}", msg)
 	}
 
-	// Hover tab 3: transitions from text selection to pane-move preview.
-	f.dragTo(10, 23)
-	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 1 || msg.TargetWindow != 3 {
-		t.Fatalf("hover tab 3 = %#v, want ActionMovePanePreview{1, 3}", msg)
+	f.rightDown(10, 23)
+	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 2 || msg.TargetWindow != 3 {
+		t.Fatalf("hover tab 3 = %#v, want ActionMovePanePreview{2, 3}", msg)
 	}
 	// Moving within the same tab does not spam redundant previews.
-	f.dragTo(12, 23)
+	f.rightDown(12, 23)
 	f.expectNoMessage(30 * time.Millisecond)
 
 	// Slide to tab 5: updates preview target.
-	f.dragTo(17, 23)
-	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 1 || msg.TargetWindow != 5 {
-		t.Fatalf("hover tab 5 = %#v, want ActionMovePanePreview{1, 5}", msg)
+	f.rightDown(17, 23)
+	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 2 || msg.TargetWindow != 5 {
+		t.Fatalf("hover tab 5 = %#v, want ActionMovePanePreview{2, 5}", msg)
 	}
 
-	// Release on tab 5: commits the move.
-	f.release(17, 23)
-	if msg, ok := f.nextAction().(protocol.ActionMovePaneCommit); !ok || msg.PaneID != 1 || msg.TargetWindow != 5 {
-		t.Fatalf("release tab 5 = %#v, want ActionMovePaneCommit{1, 5}", msg)
+	// Release on tab 3 without an intervening motion report.
+	f.release(10, 23)
+	if msg, ok := f.nextAction().(protocol.ActionMovePaneCommit); !ok || msg.PaneID != 2 || msg.TargetWindow != 3 {
+		t.Fatalf("release tab 3 = %#v, want ActionMovePaneCommit{2, 3}", msg)
 	}
 	f.expectNoMessage(30 * time.Millisecond)
 }
 
-func TestDragPaneDirectFromBottomRowToTabSkipsSelection(t *testing.T) {
+func TestRightDragPaneDirectFromBottomRowToTab(t *testing.T) {
 	f := newMouseFixture(t, 80, 24, multiTabFrame(80, 24))
 
-	f.press(10, 22)
-	if _, ok := f.nextAction().(protocol.ActionFocus); !ok {
-		t.Fatal("expected ActionFocus")
-	}
+	f.rightDown(10, 22)
 	// Move directly onto tab 3 without moving inside the pane first.
-	f.dragTo(10, 23)
+	f.rightDown(10, 23)
 	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 1 || msg.TargetWindow != 3 {
 		t.Fatalf("direct drag to tab = %#v, want ActionMovePanePreview{1, 3}", msg)
 	}
@@ -81,24 +77,23 @@ func TestDragPaneDirectFromBottomRowToTabSkipsSelection(t *testing.T) {
 	}
 }
 
-func TestDragPaneOffTabsAndReleaseCancels(t *testing.T) {
+func TestRightDragPaneOffTabsAndReleaseCancels(t *testing.T) {
 	f := newMouseFixture(t, 80, 24, multiTabFrame(80, 24))
 
-	f.press(50, 10) // right pane (ID 2)
-	_ = f.nextAction()
-	f.dragTo(10, 23) // tab 3
+	f.rightDown(50, 10) // right pane (ID 2)
+	f.rightDown(10, 23) // tab 3
 	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 2 || msg.TargetWindow != 3 {
 		t.Fatalf("hover tab 3 = %#v, want ActionMovePanePreview{2, 3}", msg)
 	}
 
 	// Slide onto the active tab (source window): clears target.
-	f.dragTo(2, 23)
+	f.rightDown(2, 23)
 	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.PaneID != 2 || msg.TargetWindow != protocol.MoveTargetNone {
 		t.Fatalf("hover active tab = %#v, want ActionMovePanePreview{2, MoveTargetNone}", msg)
 	}
 
 	// Drag back into the pane area: still MoveTargetNone (no redundant send).
-	f.dragTo(50, 10)
+	f.rightDown(50, 10)
 	f.expectNoMessage(30 * time.Millisecond)
 
 	// Release inside pane area: cancels cleanly.
@@ -108,14 +103,18 @@ func TestDragPaneOffTabsAndReleaseCancels(t *testing.T) {
 	}
 }
 
-func TestDragSelectionOvershootOntoEmptyBarOrActiveTabDoesNotMovePane(t *testing.T) {
+func TestLeftDragSelectionStaysActiveAcrossTabs(t *testing.T) {
 	f := newMouseFixture(t, 80, 24, multiTabFrame(80, 24))
 
 	f.press(10, 20)
 	_ = f.nextAction() // ActionFocus
-	f.dragTo(20, 22)
-	_ = f.nextAction() // ActionSelectStart
-	_ = f.nextAction() // ActionSelectUpdate
+	f.dragTo(10, 23)   // first motion lands on an inactive tab
+	if msg, ok := f.nextAction().(protocol.ActionSelectStart); !ok || msg.X != 10 || msg.Y != 20 {
+		t.Fatalf("selection anchor = %#v, want ActionSelectStart{10, 20}", msg)
+	}
+	if msg, ok := f.nextAction().(protocol.ActionSelectUpdate); !ok || msg.X != 10 || msg.Y != 23 {
+		t.Fatalf("inactive tab drag = %#v, want ActionSelectUpdate{10, 23}", msg)
+	}
 
 	// Overshoot onto empty status bar space: keeps text selection.
 	f.dragTo(50, 23)
@@ -129,22 +128,25 @@ func TestDragSelectionOvershootOntoEmptyBarOrActiveTabDoesNotMovePane(t *testing
 		t.Fatalf("active tab drag = %#v, want ActionSelectUpdate{2, 23}", msg)
 	}
 
-	f.release(2, 23)
+	f.dragTo(17, 23)
+	if msg, ok := f.nextAction().(protocol.ActionSelectUpdate); !ok || msg.X != 17 || msg.Y != 23 {
+		t.Fatalf("next inactive tab drag = %#v, want ActionSelectUpdate{17, 23}", msg)
+	}
+	f.release(17, 23)
 	f.expectNoMessage(30 * time.Millisecond)
 }
 
-func TestDragPaneOutsideFrameClearsTargetAndCancelsOnRelease(t *testing.T) {
+func TestRightDragPaneOutsideFrameClearsTargetAndCancelsOnRelease(t *testing.T) {
 	f := newMouseFixture(t, 100, 30, multiTabFrame(80, 24))
 
-	f.press(10, 5)
-	_ = f.nextAction()
-	f.dragTo(10, 23)
+	f.rightDown(10, 5)
+	f.rightDown(10, 23)
 	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.TargetWindow != 3 {
 		t.Fatalf("hover tab 3 = %#v", msg)
 	}
 
 	// Drag outside the 80x24 frame.
-	f.dragTo(90, 28)
+	f.rightDown(90, 28)
 	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.TargetWindow != protocol.MoveTargetNone {
 		t.Fatalf("outside frame drag = %#v, want MoveTargetNone", msg)
 	}
@@ -153,4 +155,38 @@ func TestDragPaneOutsideFrameClearsTargetAndCancelsOnRelease(t *testing.T) {
 	if _, ok := f.nextAction().(protocol.ActionMovePaneCancel); !ok {
 		t.Fatal("expected ActionMovePaneCancel on outside release")
 	}
+}
+
+func TestRightClickAndRightDragFromOutsidePaneHaveNoAction(t *testing.T) {
+	f := newMouseFixture(t, 100, 30, multiTabFrame(80, 24))
+	f.rightDown(10, 5)
+	f.rightDown(10, 5)
+	f.release(10, 5)
+	for _, start := range [][2]int{{40, 5}, {10, 23}, {90, 28}} {
+		f.rightDown(start[0], start[1])
+		f.rightDown(50, 5)
+		f.rightDown(17, 23)
+		f.release(17, 23)
+	}
+	f.expectNoMessage(30 * time.Millisecond)
+}
+
+func TestWheelInterruptsRightDragUntilRelease(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, multiTabFrame(80, 24))
+	f.rightDown(10, 5)
+	f.rightDown(10, 23)
+	if msg, ok := f.nextAction().(protocol.ActionMovePanePreview); !ok || msg.TargetWindow != 3 {
+		t.Fatalf("hover tab 3 = %#v, want ActionMovePanePreview", msg)
+	}
+	f.attach.handleMouse(tcell.NewEventMouse(10, 23, tcell.WheelUp, tcell.ModNone))
+	if msg := f.nextAction(); msg != (protocol.ActionMovePaneCancel{}) {
+		t.Fatalf("wheel during drag = %#v, want ActionMovePaneCancel", msg)
+	}
+	if msg := f.nextAction(); msg != (protocol.ActionWheel{Delta: -1}) {
+		t.Fatalf("wheel action = %#v, want ActionWheel{-1}", msg)
+	}
+	f.rightDown(50, 5)
+	f.rightDown(17, 23)
+	f.release(17, 23)
+	f.expectNoMessage(30 * time.Millisecond)
 }
