@@ -45,7 +45,7 @@ func TestPrefixQuestionOpensStyledHelp(t *testing.T) {
 	for _, want := range []string{
 		"QMM HELP", "PREFIX: Ctrl-a",
 		"PANES", "WINDOWS", "LAYOUT", "SESSION", "COPY MODE", "MOUSE",
-		"Esc/q close", "C-a Shift+s", "C-a Shift+l",
+		"Esc/q close", "C-a Shift+s", "C-a L",
 		"C-a Shift+←/→", "C-a Ctrl+←/→/↑/↓", "C-a Ctrl+a",
 	} {
 		if !strings.Contains(text, want) {
@@ -150,29 +150,48 @@ func TestHelpOverlayClampsScrollOnSmallTerminal(t *testing.T) {
 	}
 }
 
-func TestOverlayMenusUseTerminalSizedBox(t *testing.T) {
+func TestOverlayMenusRespectExplicitDimensions(t *testing.T) {
+	helpWidth, helpHeight := helpMenuDimensions()
+	if helpWidth <= compactMenuWidth || helpHeight <= compactMenuHeight {
+		t.Fatalf("help dimensions = %dx%d, want larger than compact %dx%d",
+			helpWidth, helpHeight, compactMenuWidth, compactMenuHeight)
+	}
+	if helpWidth >= 120-2 || helpHeight >= 40-3 {
+		t.Fatalf("help dimensions = %dx%d, want centered margins at 120x40", helpWidth, helpHeight)
+	}
+
 	sess := newTestSession()
 	menus := []struct {
-		kind  menuKind
-		title string
+		kind   menuKind
+		title  string
+		width  int
+		height int
 	}{
-		{menuHelp, "QMM HELP"},
-		{menuSettings, "QMM SETTINGS"},
-		{menuSessions, "QMM SESSIONS"},
-		{menuLayouts, "QMM LAYOUTS"},
+		{menuHelp, "QMM HELP", helpWidth, helpHeight},
+		{menuSettings, "QMM SETTINGS", compactMenuWidth, compactMenuHeight},
+		{menuSessions, "QMM SESSIONS", compactMenuWidth, compactMenuHeight},
+		{menuLayouts, "QMM LAYOUTS", compactMenuWidth, compactMenuHeight},
 	}
 	for _, size := range []struct{ cols, rows int }{{40, 10}, {80, 24}, {120, 40}} {
-		x0, y0, x1, y1 := helpBox(size.cols, size.rows)
-		if got, want := x1-x0+1, size.cols-2; got != want {
-			t.Errorf("box width at %dx%d = %d, want %d", size.cols, size.rows, got, want)
-		}
-		if got, want := y1-y0+1, size.rows-3; got != want {
-			t.Errorf("box height at %dx%d = %d, want %d", size.cols, size.rows, got, want)
-		}
-		if y1 >= size.rows-statusRows {
-			t.Errorf("box at %dx%d overlaps the status row", size.cols, size.rows)
-		}
 		for _, menu := range menus {
+			x0, y0, x1, y1 := helpBox(size.cols, size.rows, menu.width, menu.height)
+			wantWidth := min(size.cols-2, menu.width)
+			if wantWidth < 10 {
+				wantWidth = size.cols
+			}
+			wantHeight := min(size.rows-3, menu.height)
+			if wantHeight < 3 {
+				wantHeight = max(size.rows-1, 1)
+			}
+			if got := x1 - x0 + 1; got != wantWidth {
+				t.Errorf("%s width at %dx%d = %d, want %d", menu.title, size.cols, size.rows, got, wantWidth)
+			}
+			if got := y1 - y0 + 1; got != wantHeight {
+				t.Errorf("%s height at %dx%d = %d, want %d", menu.title, size.cols, size.rows, got, wantHeight)
+			}
+			if y1 >= size.rows-statusRows {
+				t.Errorf("%s box at %dx%d overlaps the status row", menu.title, size.cols, size.rows)
+			}
 			f := (&clientView{menuView: menuView{menu: menu.kind}}).compose(sess, size.cols, size.rows, true)
 			if got := cellAt(f, x0, y0).Ch; got != '╭' {
 				t.Errorf("%s top-left border at %dx%d = %q, want %q", menu.title, size.cols, size.rows, got, '╭')
@@ -227,11 +246,11 @@ func TestHelpUsesOneColumnAt80WithCompleteRows(t *testing.T) {
 }
 
 func TestHelpUsesTwoColumnsOnlyWhenEveryRowFits(t *testing.T) {
-	if helpInnerWidth(80, 24) >= helpTwoColumnMinWidth() {
+	if helpMenuInnerWidth(80, 24) >= helpTwoColumnMinWidth() {
 		t.Fatal("80-column terminal unexpectedly has enough inner width for two full rows")
 	}
 	cols := minCols
-	for helpInnerWidth(cols, 24) < helpTwoColumnMinWidth() {
+	for helpMenuInnerWidth(cols, 24) < helpTwoColumnMinWidth() {
 		cols++
 	}
 
@@ -361,6 +380,7 @@ func assertHelpWrapWidths(t *testing.T, lines []string, width int) {
 }
 
 func TestHelpWrapsDescriptionsAndCountsPhysicalRows(t *testing.T) {
+	helpWidth, helpHeight := helpMenuDimensions()
 	view := buildHelpView(40, 10, 0)
 	if len(view.columns) != 1 || !view.scrollable {
 		t.Fatalf("40x10 help = columns:%d scrollable:%v, want 1:true", len(view.columns), view.scrollable)
@@ -401,7 +421,7 @@ func TestHelpWrapsDescriptionsAndCountsPhysicalRows(t *testing.T) {
 			if strings.Contains(text, "…") {
 				t.Fatalf("wrapped help frame contains an ellipsis:\n%s", text)
 			}
-			x0, y0, _, _ := helpBox(40, 10)
+			x0, y0, _, _ := helpBox(40, 10, helpWidth, helpHeight)
 			descX := x0 + 2 + scrolled.badgeWidth + helpDescriptionGap
 			continuationY := y0 + 1 + i + 1
 			wantRune := []rune(lines[i+1].desc)[0]

@@ -547,7 +547,7 @@ func buildSettingsView(cols, rows, cursor, top int) settingsView {
 			break
 		}
 	}
-	contentRows := helpContentRows(cols, rows)
+	contentRows := menuContentRows(cols, rows, compactMenuWidth, compactMenuHeight)
 	maxTop := max(0, len(lines)-contentRows)
 	if selectedLine < top {
 		top = selectedLine
@@ -696,7 +696,7 @@ func (c *compositor) drawSettings(frame *protocol.Frame, setCell helpSetCell, co
 		}
 	}
 
-	x0, y0, x1, y1 := helpBox(cols, rows)
+	x0, y0, x1, y1 := helpBox(cols, rows, compactMenuWidth, compactMenuHeight)
 	for y := y0; y <= y1; y++ {
 		for x := x0; x <= x1; x++ {
 			setCell(x, y, ' ', c.chrome.help.fg, c.chrome.help.panelBG, 0)
@@ -709,7 +709,7 @@ func (c *compositor) drawSettings(frame *protocol.Frame, setCell helpSetCell, co
 	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(settingsFooter(view), titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
 
 	innerX := x0 + 2
-	width := helpContentWidth(cols, rows, view.scrollable)
+	width := menuContentWidth(cols, rows, compactMenuWidth, compactMenuHeight, view.scrollable)
 	if view.scrollable {
 		drawHelpScrollbar(setCell, innerX+width, y0+1, view.contentRows, helpView{
 			contentRows: view.contentRows,

@@ -54,7 +54,7 @@ status bar), toggle back with `Ctrl-a` `z` again, open a new window with
 | :--- | :--- |
 | **A session that stays alive** | A detached server owns the PTYs and terminal state. `Ctrl-a` `d` disconnects; `qmm attach` brings every pane and window back. |
 | **Layouts that follow your work** | Split panes left/right or top/bottom into a binary tree, resize by dragging a divider or with repeatable Ctrl-arrow keys, and land directly in every newly created pane or window. |
-| **Layouts you can keep** | Save the active window's pane tree and each pane's running command as a named template; `Ctrl-a` `Shift+l` restores it into a new window or deletes it. |
+| **Layouts you can keep** | Save the active window's pane tree and each pane's running command as a named template; `Ctrl-a` `L` restores it into a new window or deletes it. |
 | **Windows with context built in** | A status bar highlights the active window with `*`, flags zoom with `Z`, and can name windows automatically after the foreground process. |
 | **Navigation without a detour** | `Ctrl-a` `o` cycles panes, `Ctrl-a` `q` overlays large pane numbers for instant jumps, and `Ctrl-a` `Ctrl+a` sends a literal Ctrl-a to the application. |
 | **Mouse-ready, keyboard-complete** | Click to focus, double-click to zoom, drag a status-bar tab to reorder windows, click a tab to switch windows, or drag a divider to resize. Every core action also has a keyboard path. |
@@ -183,7 +183,7 @@ Your shells, windows, and layout are still there.
 | `Ctrl-a` `q` | Show pane numbers / jump to pane |
 | `Ctrl-a` `m` | Move active pane to another window (preview with `←`/`→`, `c` new, `Enter` confirm) |
 | `Ctrl-a` `s` | Open categorized settings |
-| `Ctrl-a` `Shift+l` | Saved layouts (restore / save / delete) |
+| `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
 | `Ctrl-a` `x` | Close current pane |
 | `Ctrl-a` `&` | Shut down session (confirm) |
 | `Ctrl-a` `z` | Toggle floating pane zoom |
@@ -230,14 +230,16 @@ the pane.
 ### Help and settings, right where you work
 
 `Ctrl-a` `?` opens a categorized, color-coded cheatsheet for pane, window,
-layout, session, and mouse commands. Shift and Ctrl modifiers are spelled out
-so uppercase keys cannot be confused with their lowercase bindings. The help,
-settings, sessions, and saved-layout menus use nearly the full terminal width
-and height. Help shows two columns only when every complete key and description
-fits on one line; on shorter or narrower terminals it uses one scrollable
-column and wraps long descriptions. Scroll with `↑` / `↓`, `PgUp` / `PgDn`, or
-`j` / `k`; press `Esc`, `q`, or almost any other key to close it. The menu is
-local to the attached client.
+layout, session, and mouse commands. Ambiguous Shift and Ctrl chords are
+spelled out; the saved-layout key stays `L`. Settings, sessions, and
+saved-layout menus keep the original 78×22 cap, while help uses a
+content-sized panel: large enough for two complete columns on wide terminals,
+with extra rows for wrapping, but still centered with margins. Help shows two
+columns only when every complete key and description fits on one line; on
+shorter or narrower terminals it uses one scrollable column and wraps long
+descriptions. Scroll with `↑` / `↓`, `PgUp` / `PgDn`, or `j` / `k`; press
+`Esc`, `q`, or almost any other key to close it. The menu is local to the
+attached client.
 
 `Ctrl-a` `s` opens a categorized, scrollable settings page. Use `↑` / `↓`
 (or `j` / `k`), `PgUp` / `PgDn`, `Home` / `End`, or `g` / `G` to move; press
@@ -314,7 +316,7 @@ client.
 
 ### Saved layouts
 
-`Ctrl-a` `Shift+l` opens the saved-layout menu for the attached client. A
+`Ctrl-a` `L` opens the saved-layout menu for the attached client. A
 layout is a reusable template for one window: its split tree plus each pane's
 foreground command line and working directory at save time.
 
@@ -326,7 +328,7 @@ foreground command line and working directory at save time.
   active; the current window is untouched. The new window is named after the
   layout and keeps that name instead of automatic process renaming.
 - `d` deletes the selected saved layout after `y/n` confirmation.
-- `q`, `Esc`, `Ctrl-c`, or `Ctrl-a` `Shift+l` closes the menu; on short
+- `q`, `Esc`, `Ctrl-c`, or `Ctrl-a` `L` closes the menu; on short
   terminals the list scrolls like help and settings.
 
 Each pane restores its foreground command (the full argv) in its saved working

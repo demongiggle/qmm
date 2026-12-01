@@ -117,7 +117,7 @@ Inside qmm, press Ctrl-a to send a command prefix, followed by:
   Ctrl+←/→  resize pane; hold Ctrl to repeat (also: Ctrl+↑ Ctrl+↓)
   s         settings
   Shift+s   sessions menu (switch or launch a fresh session)
-  Shift+l   saved layouts (restore into a new window, save, delete)
+  L         saved layouts (restore into a new window, save, delete)
   d         detach (session keeps running)
   Ctrl+a    send a literal Ctrl-a to the application
   ?         show categorized key help (Esc/q closes)

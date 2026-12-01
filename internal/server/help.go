@@ -11,8 +11,8 @@ import (
 
 // helpItem is one shortcut in the prefix-key cheatsheet. Keys are shown as
 // the complete sequence where useful; mouse shortcuts intentionally omit the
-// prefix. Modifier names are spelled out so uppercase and Ctrl chords cannot
-// be confused with the lowercase bindings. Descriptions wrap on narrow panels.
+// prefix. Ambiguous Shift and Ctrl chords are spelled out; `L` remains the
+// uppercase saved-layout key. Descriptions wrap on narrow panels.
 type helpItem struct {
 	Key  string
 	Desc string
@@ -48,7 +48,7 @@ var helpSections = []helpSection{
 	{
 		Title: "Layout",
 		Items: []helpItem{
-			{"C-a Shift+l", "Saved layouts"},
+			{"C-a L", "Saved layouts"},
 			{"C-a z", "Floating zoom"},
 			{"C-a Ctrl+←/→/↑/↓", "Resize pane (repeat)"},
 		},
@@ -89,6 +89,10 @@ const (
 	helpDescriptionGap      = 2
 	helpColumnGap           = 2
 	minHelpDescriptionWidth = 10
+	compactMenuWidth        = 78
+	compactMenuHeight       = 22
+	helpPanelPadding        = 4
+	helpWrapAllowanceRows   = 4
 )
 
 type helpLine struct {
@@ -212,15 +216,38 @@ func helpScrollMetrics(cols, rows int) (page, maxTop int) {
 	return max(1, v.contentRows), v.maxTop
 }
 
-// helpBox gives the overlay menus a one-cell outer margin and keeps the
-// status row clear. It grows with the terminal instead of stopping at a
-// fixed 78x22 panel; dialogs outside these menus use their own geometry.
-func helpBox(cols, rows int) (x0, y0, x1, y1 int) {
-	w := cols - 2
+// helpMenuDimensions returns the help panel's preferred outer size. It is wide
+// enough for two complete columns and tall enough for wrapped rows, but stays
+// centered with margins instead of filling the terminal.
+func helpMenuDimensions() (width, height int) {
+	width = helpTwoColumnMinWidth() + helpPanelPadding
+	height = max(compactMenuHeight, helpPackedColumnRows()+2+helpWrapAllowanceRows)
+	return width, height
+}
+
+// helpPackedColumnRows is the taller of the two balanced section columns.
+func helpPackedColumnRows() int {
+	blocks := helpBlocks()
+	if columns, ok := packHelpBlocksOrdered(blocks, 1<<30); ok {
+		rows := 0
+		for _, column := range columns {
+			rows = max(rows, len(column))
+		}
+		return rows
+	}
+	return len(flattenHelpBlocks(blocks))
+}
+
+// helpBox centers a menu panel of the requested width and height, clamps it
+// to the terminal, and keeps the status row clear. Settings, sessions and
+// layouts pass the original compact dimensions; help passes its larger,
+// content-derived dimensions.
+func helpBox(cols, rows, width, height int) (x0, y0, x1, y1 int) {
+	w := min(cols-2, max(1, width))
 	if w < 10 {
 		w = cols
 	}
-	h := rows - 3
+	h := min(rows-3, max(1, height))
 	if h < 3 {
 		h = max(rows-1, 1)
 	}
@@ -234,25 +261,26 @@ func helpBox(cols, rows int) (x0, y0, x1, y1 int) {
 	return x0, y0, x1, y1
 }
 
-func helpContentRows(cols, rows int) int {
-	_, y0, _, y1 := helpBox(cols, rows)
+func menuContentRows(cols, rows, width, height int) int {
+	_, y0, _, y1 := helpBox(cols, rows, width, height)
 	return max(1, y1-y0-1)
 }
 
-func helpInnerWidth(cols, rows int) int {
-	x0, _, x1, _ := helpBox(cols, rows)
-	return max(1, x1-x0-3)
-}
-
-// helpContentWidth is the drawable width after fixed panel padding and, when
+// menuContentWidth is the drawable width after fixed panel padding and, when
 // requested, the one-column reserved for the scrollbar. Menu renderers and
 // layout calculations must use the same value.
-func helpContentWidth(cols, rows int, scrollbar bool) int {
-	width := helpInnerWidth(cols, rows)
+func menuContentWidth(cols, rows, width, height int, scrollbar bool) int {
+	x0, _, x1, _ := helpBox(cols, rows, width, height)
+	inner := max(1, x1-x0-3)
 	if scrollbar {
-		width = max(1, width-1)
+		inner = max(1, inner-1)
 	}
-	return width
+	return inner
+}
+
+func helpMenuInnerWidth(cols, rows int) int {
+	width, height := helpMenuDimensions()
+	return menuContentWidth(cols, rows, width, height, false)
 }
 
 func helpFullBadgeWidth() int {
@@ -467,8 +495,9 @@ func splitHelpWord(word string, width int) []string {
 
 func buildHelpView(cols, rows, top int) helpView {
 	blocks := helpBlocks()
-	contentRows := helpContentRows(cols, rows)
-	innerWidth := helpInnerWidth(cols, rows)
+	helpWidth, helpHeight := helpMenuDimensions()
+	contentRows := menuContentRows(cols, rows, helpWidth, helpHeight)
+	innerWidth := menuContentWidth(cols, rows, helpWidth, helpHeight, false)
 
 	// Two columns are allowed only when a complete badge + description fits in
 	// each column and every whole section fits vertically. Otherwise one column
@@ -498,7 +527,7 @@ func buildHelpView(cols, rows, top int) helpView {
 		}
 	}
 
-	width := helpContentWidth(cols, rows, true)
+	width := menuContentWidth(cols, rows, helpWidth, helpHeight, true)
 	colWidth := helpColumnWidth(width, 1)
 	badgeWidth := helpBadgeWidth(colWidth)
 	descWidth := helpDescriptionWidth(colWidth, badgeWidth)
@@ -539,7 +568,8 @@ func (c *compositor) drawHelp(frame *protocol.Frame, setCell helpSetCell, cols, 
 		}
 	}
 
-	x0, y0, x1, y1 := helpBox(cols, rows)
+	helpWidth, helpHeight := helpMenuDimensions()
+	x0, y0, x1, y1 := helpBox(cols, rows, helpWidth, helpHeight)
 	for y := y0; y <= y1; y++ {
 		for x := x0; x <= x1; x++ {
 			setCell(x, y, ' ', c.chrome.help.fg, c.chrome.help.panelBG, 0)

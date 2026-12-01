@@ -149,7 +149,7 @@ func (s *Server) handleSessionsMenuInput(c *clientConn, data []byte) {
 	}
 	seq := string(data)
 	totalItems := len(c.sessionsList) + 1 // sessions + "+ New session"
-	page := max(1, helpContentRows(s.cols, s.rows))
+	page := max(1, menuContentRows(s.cols, s.rows, compactMenuWidth, compactMenuHeight))
 
 	switch {
 	case isHelpNav(seq, "A", "k"):
@@ -312,7 +312,7 @@ func buildSessionsMenuView(cols, rows, cursor, top int, list []protocol.SessionI
 		selectedLine++ // keep the error line visible beneath the input
 	}
 
-	contentRows := helpContentRows(cols, rows)
+	contentRows := menuContentRows(cols, rows, compactMenuWidth, compactMenuHeight)
 	maxTop := max(0, len(lines)-contentRows)
 	if selectedLine < top {
 		top = selectedLine
@@ -370,7 +370,7 @@ func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell
 		}
 	}
 
-	x0, y0, x1, y1 := helpBox(cols, rows)
+	x0, y0, x1, y1 := helpBox(cols, rows, compactMenuWidth, compactMenuHeight)
 	for y := y0; y <= y1; y++ {
 		for x := x0; x <= x1; x++ {
 			setCell(x, y, ' ', c.chrome.help.fg, c.chrome.help.panelBG, 0)
@@ -384,7 +384,7 @@ func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell
 	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(sessionsMenuFooter(view, c.sessionsLoading, c.sessionsNaming), titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
 
 	innerX := x0 + 2
-	width := helpContentWidth(cols, rows, view.scrollable)
+	width := menuContentWidth(cols, rows, compactMenuWidth, compactMenuHeight, view.scrollable)
 	if view.scrollable {
 		drawHelpScrollbar(setCell, innerX+width, y0+1, view.contentRows, helpView{
 			contentRows: view.contentRows,
