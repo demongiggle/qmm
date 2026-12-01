@@ -77,6 +77,9 @@ func (s *Server) routeOverlay(c *clientConn, msg any) bool {
 	if c.menu == menuLayouts {
 		return route(s.handleLayoutsMenuInput, s.closeLayoutsMenu)
 	}
+	if c.menu == menuPasteHistory && !sessionRefresh {
+		return route(s.handlePasteHistoryInput, s.closePasteHistory)
+	}
 	if c.menu == menuSettings {
 		return route(s.handleSettingsInput, s.closeSettings)
 	}

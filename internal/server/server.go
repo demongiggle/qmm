@@ -74,9 +74,8 @@ type Server struct {
 
 	needFull bool
 
-	// pasteBuffer is the session's most recent copy. prefix+] writes it into
-	// the active pane, like tmux's default paste buffer.
-	pasteBuffer string
+	// Copying replaces the list so open pickers can keep their own snapshot.
+	pasteHistory []string // newest first, shared by all clients of this session
 
 	// shutdownRequested is set by the confirmed prefix+& chord; Run performs
 	// the actual teardown after the current message is handled.

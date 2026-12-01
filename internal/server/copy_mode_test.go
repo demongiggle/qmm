@@ -187,8 +187,8 @@ func TestCopyModeCharwiseSelectionCopiesAndPastes(t *testing.T) {
 	if clip.Text != "alpha\nbr" {
 		t.Fatalf("clipboard = %q, want %q", clip.Text, "alpha\nbr")
 	}
-	if s.pasteBuffer != clip.Text {
-		t.Fatalf("paste buffer = %q, want %q", s.pasteBuffer, clip.Text)
+	if len(s.pasteHistory) != 1 || s.pasteHistory[0] != clip.Text {
+		t.Fatalf("paste history = %q, want one entry %q", s.pasteHistory, clip.Text)
 	}
 	if c.copyMode != nil {
 		t.Fatal("copy should close copy mode")
@@ -581,7 +581,7 @@ func TestCopySelectionClampsOnUTF8Boundary(t *testing.T) {
 	if !utf8.ValidString(clip.Text) || clip.Text != want {
 		t.Fatalf("clipboard len=%d valid=%v, want %d-byte valid prefix", len(clip.Text), utf8.ValidString(clip.Text), len(want))
 	}
-	if s.pasteBuffer != want {
-		t.Fatalf("paste buffer len=%d, want %d", len(s.pasteBuffer), len(want))
+	if len(s.pasteHistory) != 1 || s.pasteHistory[0] != want {
+		t.Fatal("history should contain only the capped clipboard text")
 	}
 }

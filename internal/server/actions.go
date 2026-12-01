@@ -438,6 +438,7 @@ var prefixBindings = []prefixBinding{
 	// prefix+] writes the last copied selection into the active pane.
 	prefixBind("[", func(s *Server, c *clientConn) { s.openCopyMode(c, 0) }),
 	prefixBind("]", func(s *Server, c *clientConn) { s.pasteClipboard(c) }),
+	prefixBind("=", (*Server).openPasteHistory),
 	// Categorized, scrollable session settings.
 	prefixBind("s", func(s *Server, c *clientConn) { s.openSettings(c) }),
 	// Multi-session switcher and creator (Shift-S pairs with lowercase s).

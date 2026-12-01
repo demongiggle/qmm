@@ -17,8 +17,9 @@ const (
 	colCopyCursorFG    int32 = 16
 	// OSC 52 payloads are capped so a huge selection cannot flood the
 	// client's terminal with an enormous escape sequence.
-	clipboardLimit = 64 * 1024
-	wheelStepLines = 3
+	clipboardLimit    = 64 * 1024
+	pasteHistoryLimit = 20
+	wheelStepLines    = 3
 )
 
 // copyModeState is one attached client's view of a pane's scrollback. It is
@@ -516,15 +517,23 @@ func (s *Server) copySelection(c *clientConn) {
 	s.closeCopyMode(c)
 }
 
-// deliverClipboard hands text to the host clipboard (OSC 52) and to qmm's
-// paste buffer. Empty text is dropped so a stray copy key does not wipe the
-// buffer.
+// deliverClipboard records a session copy and updates the copying client's clipboard.
 func (s *Server) deliverClipboard(c *clientConn, text string) {
 	text = clampClipboardText(text, clipboardLimit)
 	if text == "" {
 		return
 	}
-	s.pasteBuffer = text
+	history := make([]string, 1, min(len(s.pasteHistory)+1, pasteHistoryLimit))
+	history[0] = text
+	for _, previous := range s.pasteHistory {
+		if previous != text {
+			history = append(history, previous)
+			if len(history) == pasteHistoryLimit {
+				break
+			}
+		}
+	}
+	s.pasteHistory = history
 	c.enqueue(protocol.Clipboard{Text: text})
 }
 
@@ -542,15 +551,16 @@ func clampClipboardText(text string, limit int) string {
 	for cut > 0 && !utf8.RuneStart(text[cut]) {
 		cut--
 	}
-	return text[:cut]
+	// History can outlive the selection. Release the oversized backing string.
+	return strings.Clone(text[:cut])
 }
 
 func (s *Server) pasteClipboard(c *clientConn) {
-	if s.pasteBuffer == "" {
-		c.enqueue(protocol.Notice{Text: "qmm: paste buffer is empty"})
+	if len(s.pasteHistory) == 0 {
+		c.enqueue(protocol.Notice{Text: emptyPasteNotice})
 		return
 	}
-	s.writeRaw(c, []byte(s.pasteBuffer))
+	s.writeRaw(c, []byte(s.pasteHistory[0]))
 }
 
 // normalizeCopyKey folds xterm modifier variants of the arrow/Home/End keys

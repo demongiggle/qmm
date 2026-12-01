@@ -190,8 +190,8 @@ func TestConfiguredCopyKeyCopiesAndClosesSelection(t *testing.T) {
 			if clip.Text != "clip me" {
 				t.Fatalf("clipboard = %q, want %q", clip.Text, "clip me")
 			}
-			if s.pasteBuffer != "clip me" {
-				t.Fatalf("paste buffer = %q, want %q", s.pasteBuffer, "clip me")
+			if len(s.pasteHistory) != 1 || s.pasteHistory[0] != "clip me" {
+				t.Fatalf("paste history = %q, want one entry %q", s.pasteHistory, "clip me")
 			}
 		})
 	}

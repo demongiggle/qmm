@@ -59,7 +59,7 @@ status bar), toggle back with `Ctrl-a` `z` again, open a new window with
 | **Navigation without a detour** | `Ctrl-a` `o` cycles panes, `Ctrl-a` `q` overlays large pane numbers for instant jumps, and `Ctrl-a` `Ctrl+a` sends a literal Ctrl-a to the application. |
 | **Mouse-ready, keyboard-complete** | Click to focus, double-click to zoom, drag a status-bar tab to reorder windows, click a tab to switch windows, or drag a divider to resize. Every core action also has a keyboard path. |
 | **Focus without losing the big picture** | Floating zoom lifts the active pane above the split layout, centered with at least a 2% margin. Toggle it again and the original layout returns. |
-| **History you can search and copy** | `Ctrl-a` `[` opens a vim-keyed copy mode inside the active pane's scrollback while the rest of the layout stays visible, or drag with the mouse to select a pane's text directly without leaving the live view; copy with `Ctrl-Y` (configurable) to the host clipboard and qmm's paste buffer, then paste with `Ctrl-a` `]`. |
+| **History you can search and copy** | Search the active pane's scrollback with `Ctrl-a` `[`, or drag to select text in the live pane. Copy with `Ctrl-Y` (configurable) to the host clipboard and qmm's paste history. Use `Ctrl-a` `]` for the latest copy or `Ctrl-a` `=` to choose an older one. |
 | **Terminal color that stays true** | Pane output preserves ANSI 16-color, 256-color, and 24-bit RGB styling, while active borders, window tabs, and help are color-coded for quick orientation. |
 | **Guidance, tuning, and a safety net** | Categorized help, a scrollable settings page, and an optional y/n confirmation before shutdown keep powerful actions discoverable and deliberate. |
 | **One view, multiple terminals** | Multiple clients can attach to the same session. Like tmux, the effective terminal size follows the smallest attached client. |
@@ -190,6 +190,7 @@ Your shells, windows, and layout are still there.
 | `Ctrl-a` `z` | Toggle floating pane zoom |
 | `Ctrl-a` `[` | Enter scrollback / copy mode |
 | `Ctrl-a` `]` | Paste the last copied text |
+| `Ctrl-a` `=` | Choose from paste history |
 | `Ctrl-a` `d` | Detach; the session keeps running |
 | `Ctrl-a` `Ctrl+←/→/↑/↓` | Resize pane (repeatable) |
 | `Ctrl-a` `Ctrl+a` | Send a literal `Ctrl-a` to the app |
@@ -405,11 +406,15 @@ classic grey bar.
 Motions accept a numeric prefix (`10j`, `3w`), and the view follows the
 cursor. `y` with no active selection copies the current line. Copied text goes
 to the host terminal's clipboard through an OSC 52 escape sequence (supported
-by xterm, iTerm2, WezTerm, kitty, and others) and is also kept in qmm's paste
-buffer, so `Ctrl-a` `]` types it into the active pane even on terminals that
-ignore OSC 52. The paste buffer is shared by all attached clients (as in
-tmux), so a later `y` replaces it for everyone. Clipboard payloads are capped
-at 64 KiB.
+by xterm, iTerm2, WezTerm, kitty, and others). qmm also keeps the 20 most
+recent distinct copies in session memory, up to 64 KiB each, shared by all
+attached clients. Copying the same text again moves it to the top.
+
+Use `Ctrl-a` `]` to paste the latest copy into the active pane, even if the
+terminal ignores OSC 52. To paste an older copy, press `Ctrl-a` `=`, move with
+`j`/`k` or the arrow keys, and press `Enter`. Press `Esc` or `q` to cancel.
+The picker shows line breaks as ↵ and pastes the original text. Pasting an
+older entry keeps the latest copy ready on `Ctrl-a` `]`.
 
 Scrollback is line-oriented: ordinary shell output is captured as it scrolls
 off the top, while alternate-screen applications (vim, less, top) are not
@@ -438,7 +443,7 @@ cell it started in, qmm draws a character-wise selection over a frozen
 snapshot of that pane, so the highlight stays put while output keeps arriving.
 The selection is not a mode: it never takes the keyboard and never blocks other
 actions. Press the configured copy key — `Ctrl-Y` by default — to copy
-the selection to the host clipboard and qmm's paste buffer and return to the
+the selection to the host clipboard and qmm's paste history and return to the
 live pane, where `Ctrl-a` `]` pastes it. `y`, `Enter`, `Esc`, and `Ctrl-c` are
 ordinary keys here and go to the shell, just like everything else. Scrolling
 the wheel with a selection active extends it into (or back out of) the

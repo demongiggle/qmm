@@ -68,7 +68,7 @@ var helpSections = []helpSection{
 		Title: "Copy mode",
 		Items: []helpItem{
 			{"C-a [", "Scrollback / copy"},
-			{"C-a ]", "Paste copied text"},
+			{"C-a ] / C-a =", "Paste latest / open history"},
 			{"Wheel up", "Scroll / enter copy"},
 		},
 	},
@@ -597,6 +597,31 @@ func (c *compositor) drawHelp(frame *protocol.Frame, setCell helpSetCell, cols, 
 			drawHelpLine(setCell, x, y0+1+j, view.colWidth, line, view.badgeWidth, c.chrome.help)
 		}
 	}
+}
+
+// drawCompactMenuPanel prepares the opaque panel and disables mouse targets behind it.
+func (c *compositor) drawCompactMenuPanel(frame *protocol.Frame, setCell helpSetCell, cols, rows int) (x0, y0, x1, y1 int) {
+	frame.CursorVisible = false
+	frame.CursorX, frame.CursorY = 0, 0
+	frame.Panes = nil
+	frame.Splitters = nil
+	frame.Tabs = nil
+
+	for y := 0; y < max(0, rows-statusRows); y++ {
+		for x := 0; x < cols; x++ {
+			setCell(x, y, ' ', c.chrome.help.muted, c.chrome.help.backdrop, 0)
+		}
+	}
+
+	x0, y0, x1, y1 = helpBox(cols, rows, compactMenuWidth, compactMenuHeight)
+	for y := y0; y <= y1; y++ {
+		for x := x0; x <= x1; x++ {
+			setCell(x, y, ' ', c.chrome.help.fg, c.chrome.help.panelBG, 0)
+		}
+	}
+	drawHelpFrame(setCell, x0, y0, x1, y1, c.chrome.help)
+
+	return
 }
 
 func drawHelpFrame(setCell helpSetCell, x0, y0, x1, y1 int, h helpColors) {

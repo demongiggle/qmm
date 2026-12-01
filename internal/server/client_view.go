@@ -62,6 +62,7 @@ const (
 	menuSettings
 	menuSessions
 	menuLayouts
+	menuPasteHistory
 )
 
 // These full-screen menus replace each other. Dialogs, copy mode and the
@@ -69,6 +70,10 @@ const (
 type menuView struct {
 	menu    menuKind
 	helpTop int
+
+	pasteEntries []string
+	pasteCursor  int
+	pasteTop     int
 
 	// prefix+s opens a categorized settings page. Option values are shared,
 	// but the cursor and scroll position are local to this client.

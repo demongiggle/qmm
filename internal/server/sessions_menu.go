@@ -358,25 +358,7 @@ func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell
 	view := buildSessionsMenuView(cols, rows, c.sessionsCursor, c.sessionsTop, c.sessionsList, c.sessionsNaming, c.sessionsError)
 	c.sessionsCursor, c.sessionsTop = view.cursor, view.top
 
-	frame.CursorVisible = false
-	frame.CursorX, frame.CursorY = 0, 0
-	frame.Panes = nil
-	frame.Splitters = nil
-	frame.Tabs = nil
-
-	for y := 0; y < max(0, rows-statusRows); y++ {
-		for x := 0; x < cols; x++ {
-			setCell(x, y, ' ', c.chrome.help.muted, c.chrome.help.backdrop, 0)
-		}
-	}
-
-	x0, y0, x1, y1 := helpBox(cols, rows, compactMenuWidth, compactMenuHeight)
-	for y := y0; y <= y1; y++ {
-		for x := x0; x <= x1; x++ {
-			setCell(x, y, ' ', c.chrome.help.fg, c.chrome.help.panelBG, 0)
-		}
-	}
-	drawHelpFrame(setCell, x0, y0, x1, y1, c.chrome.help)
+	x0, y0, x1, y1 := c.drawCompactMenuPanel(frame, setCell, cols, rows)
 
 	titleWidth := max(0, x1-x0-3)
 	title := fmt.Sprintf(" QMM SESSIONS · CURRENT: %s ", currentName)
