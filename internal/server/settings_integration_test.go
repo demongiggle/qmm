@@ -22,7 +22,7 @@ func hasStyledCellAt(f protocol.Frame, x, y int, ch rune, fg int32) bool {
 // closes the page, and verifies the shared setting changed the rendering.
 func TestSettingsPageViaPrefix(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")

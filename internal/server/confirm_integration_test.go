@@ -13,7 +13,7 @@ import (
 
 func TestPrefixAmpersandShutdownRequiresConfirmation(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")

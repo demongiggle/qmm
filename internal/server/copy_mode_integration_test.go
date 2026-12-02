@@ -56,7 +56,7 @@ func (tc *testClient) waitForScreen(pred func(string) bool) string {
 
 func TestCopyModeScrollbackAndClipboardIntegration(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -144,7 +144,7 @@ func TestCopyModeScrollbackAndClipboardIntegration(t *testing.T) {
 
 func TestMouseSelectionCopiesIntoClipboardIntegration(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -220,7 +220,7 @@ func TestMouseSelectionCopiesIntoClipboardIntegration(t *testing.T) {
 // bar, which is what a full-screen overlay would do.
 func TestCopyModeStaysInsideItsPaneIntegration(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")

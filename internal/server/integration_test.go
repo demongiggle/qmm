@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -121,7 +122,7 @@ func waitSocket(t *testing.T, sock string) {
 
 func TestServerLifecycle(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh") // fast, deterministic shell for marker matching
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -231,7 +232,7 @@ func TestServerLifecycle(t *testing.T) {
 }
 
 func TestShutdownWithoutHandshake(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -261,8 +262,22 @@ func TestShutdownWithoutHandshake(t *testing.T) {
 	}
 }
 
-func TestConcurrentServerStartup(t *testing.T) {
+func TestServerRefusesSymlinkLock(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QMM_CONFIG", filepath.Join(dir, "config.toml"))
+	if err := os.Symlink(".", filepath.Join(dir, "default.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Run(Config{SocketDir: dir}); !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.EMLINK) {
+		t.Fatalf("Run returned %v, want symlink refusal", err)
+	}
+}
+
+func TestConcurrentServerStartup(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -321,7 +336,7 @@ func TestConcurrentServerStartup(t *testing.T) {
 }
 
 func TestMultiClientMinSize(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -380,7 +395,7 @@ done:
 // the wire: focus by coordinates, border drag (start/update/end), keyboard
 // resize, and window selection by index.
 func TestFocusDragAndResize(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -482,7 +497,7 @@ func TestFocusDragAndResize(t *testing.T) {
 // activates the new window. Sending "exit" proves focus drives input.
 func TestNewPaneAndWindowTakeFocus(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -556,7 +571,7 @@ func TestNewPaneAndWindowTakeFocus(t *testing.T) {
 // window's shell in the active pane's current working directory.
 func TestNewWindowInheritsActivePaneCWD(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -613,7 +628,7 @@ func TestNewWindowInheritsActivePaneCWD(t *testing.T) {
 // pane end to end, and that held Ctrl-Right presses repeat without a prefix
 // (byte -> prefix state machine -> tree resize).
 func TestPrefixArrowResize(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -667,7 +682,7 @@ func TestPrefixArrowResize(t *testing.T) {
 
 func TestDetachKeepsSession(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh") // fast, deterministic shell for marker matching
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -737,7 +752,7 @@ func TestDetachKeepsSession(t *testing.T) {
 // server to notice, tear down the session, and shut down.
 func TestPaneDeathCascadesSessionEnd(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh") // fast, deterministic shell for marker matching
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -792,7 +807,7 @@ func TestPaneDeathCascadesSessionEnd(t *testing.T) {
 // back restores the split.
 func TestToggleZoomViaPrefix(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh") // fast, deterministic shell for marker matching
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -854,7 +869,7 @@ func TestToggleZoomViaPrefix(t *testing.T) {
 // second double-click on that pane restores the split.
 func TestTogglePaneZoomViaDoubleClickAction(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -917,7 +932,7 @@ func TestTogglePaneZoomViaDoubleClickAction(t *testing.T) {
 // appears, q closes it, and normal pane input resumes afterwards.
 func TestHelpMenuViaPrefix(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")
@@ -974,7 +989,7 @@ func TestHelpMenuViaPrefix(t *testing.T) {
 // (top/bottom panes).
 func TestPrefixSplitBindings(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
 	sock := filepath.Join(dir, "default")

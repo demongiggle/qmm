@@ -155,7 +155,7 @@ func Run(cfg Config) error {
 	// Serialize concurrent server starts with a lock file held for the
 	// server's lifetime. This prevents two daemons from racing to bind
 	// (and one unlinking the other's live socket).
-	lock, err := os.OpenFile(s.sock+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(s.sock+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("open socket lock: %w", err)
 	}
@@ -178,8 +178,11 @@ func Run(cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", s.sock, err)
 	}
+	if err := os.Chmod(s.sock, 0o600); err != nil {
+		_ = ln.Close()
+		return fmt.Errorf("set socket permissions: %w", err)
+	}
 	s.ln = ln
-	_ = os.Chmod(s.sock, 0o600)
 	s.pid = s.sock + ".pid"
 	_ = os.WriteFile(s.pid, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600)
 	defer func() {

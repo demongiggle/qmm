@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/demongiggle/qmm/internal/protocol"
@@ -72,8 +73,28 @@ func ValidateName(name string) error {
 	return nil
 }
 
-// SocketPath validates name (defaulting empty to DefaultName), ensures the
-// socket directory exists with 0700 permissions, and returns the socket path.
+// validateSocketDir checks the directory itself, including when it already
+// existed before qmm started. The parent must protect it from replacement.
+func validateSocketDir(dir string, uid int) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("socket directory %q must be a directory (symlinks are refused)", dir)
+	}
+	owner := info.Sys().(*syscall.Stat_t).Uid
+	if uint32(uid) != owner {
+		return fmt.Errorf("socket directory %q is owned by uid %d, expected %d", dir, owner, uid)
+	}
+	if mode := info.Mode().Perm(); mode&0o077 != 0 {
+		return fmt.Errorf("socket directory %q has mode %04o, group and other permissions must be zero", dir, mode)
+	}
+	return nil
+}
+
+// SocketPath validates name (defaulting empty to DefaultName) and returns a
+// socket path inside a private directory, creating the directory if needed.
 func SocketPath(dirOverride, name string) (string, error) {
 	if name == "" {
 		name = DefaultName
@@ -81,8 +102,11 @@ func SocketPath(dirOverride, name string) (string, error) {
 	if err := ValidateName(name); err != nil {
 		return "", err
 	}
-	dir := ResolveDir(dirOverride)
+	dir := filepath.Clean(ResolveDir(dirOverride))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	if err := validateSocketDir(dir, os.Geteuid()); err != nil {
 		return "", err
 	}
 	return filepath.Join(dir, name), nil
@@ -132,7 +156,13 @@ func QueryInfo(sock string, timeout time.Duration) (protocol.SessionInfo, error)
 // unresponsive sockets and auxiliary files (.lock, .pid, .log) are skipped.
 // Results are sorted by creation time ascending, then by name.
 func List(dirOverride string) ([]protocol.SessionInfo, error) {
-	dir := ResolveDir(dirOverride)
+	dir := filepath.Clean(ResolveDir(dirOverride))
+	if err := validateSocketDir(dir, os.Geteuid()); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {

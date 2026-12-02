@@ -327,7 +327,7 @@ func TestMouseMoveDragLeavesCopyMode(t *testing.T) {
 
 func TestMovePaneEndToEndLivePTY(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", filepath.Join(dir, "config.toml"))
 	cfg := Config{SocketDir: dir, SessionName: "default"}
 	errCh := make(chan error, 1)

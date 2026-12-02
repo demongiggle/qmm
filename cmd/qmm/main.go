@@ -218,7 +218,10 @@ func runList(args []string, dirOverride string, stdout io.Writer) error {
 // live session, or starts a fresh "default" session if none are running.
 func ensureDefaultAndAttach() error {
 	list, err := sessions.List("")
-	if err == nil && len(list) > 0 {
+	if err != nil {
+		return err
+	}
+	if len(list) > 0 {
 		target := list[0].Name
 		for _, info := range list {
 			if info.Name == sessions.DefaultName {
