@@ -548,7 +548,15 @@ func (a *attach) handlePaneMoveMouse(x, y int, buttons tcell.ButtonMask) {
 			a.clearClicks()
 			if !a.outsideFrame(x, y) && y != a.statusRow() {
 				if pane, ok := a.paneAt(x, y); ok {
-					a.paneMove = &paneMoveGesture{panes: a.frame.Panes, paneID: pane.ID, anchorX: x, anchorY: y}
+					a.paneMove = &paneMoveGesture{paneID: pane.ID, anchorX: x, anchorY: y}
+					// A floating overlay has overlapping rectangles. Only tab drops
+					// are meaningful until the window returns to its split view.
+					for _, tab := range a.frame.Tabs {
+						if tab.Active && tab.Zoomed {
+							return
+						}
+					}
+					a.paneMove.panes = a.frame.Panes
 				}
 			}
 			return
@@ -594,13 +602,16 @@ func (a *attach) outsideFrame(x, y int) bool {
 }
 
 func (a *attach) paneMoveTarget(x, y int) dropTarget {
-	if y == a.statusRow() && !a.outsideFrame(x, y) {
+	if a.outsideFrame(x, y) {
+		return dropTarget{window: protocol.MoveTargetNone}
+	}
+	if y == a.statusRow() {
 		for _, tab := range a.frame.Tabs {
 			if !tab.Active && x >= tab.Start && x < tab.End {
 				return dropTarget{window: tab.Index}
 			}
 		}
-	} else if !a.outsideFrame(x, y) {
+	} else {
 		for _, p := range a.paneMove.panes {
 			if p.ID != a.paneMove.paneID && paneRectContains(p, x, y) {
 				return dropTarget{window: protocol.MoveTargetPane, pane: p.ID}

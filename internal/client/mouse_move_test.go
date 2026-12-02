@@ -208,3 +208,14 @@ func TestRightDragSwapHitsOriginalPaneAfterPreview(t *testing.T) {
 		t.Fatalf("drop = %#v", got)
 	}
 }
+
+func TestZoomedRightDragOffersOnlyTabDrops(t *testing.T) {
+	frame := multiTabFrame(80, 24)
+	frame.Tabs[0].Zoomed = true
+	f := newMouseFixture(t, 80, 24, frame)
+	f.rightDown(10, 5)
+	f.rightDown(50, 5)
+	if got := f.nextAction(); got != (protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: protocol.MoveTargetNone}) {
+		t.Fatalf("zoomed drop target = %#v", got)
+	}
+}
