@@ -12,11 +12,12 @@ import (
 const (
 	colDefault = protocol.ColorDefault
 
-	colBorder      = 238
-	colBarBG       = 236
-	colBarFG       = 248
-	colBarActiveFG = 16
-	colTooSmall    = 203
+	colBorder       = 238
+	colActiveBorder = 46
+	colBarBG        = 236
+	colBarFG        = 248
+	colBarActiveFG  = 16
+	colTooSmall     = 203
 
 	colHelpBackdrop = 233
 	colHelpPanelBG  = 235
@@ -105,7 +106,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 	}
 	w := s.activeWindow()
 	showClock := opts.showClock()
-	activeColor := opts.borderColor()
+	activeColor := c.chrome.activeBorder
 	paneNumbers := make(map[int]int)
 	for n, id := range s.windowPaneIDs(w) {
 		paneNumbers[id] = n
@@ -120,7 +121,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 		} else if c.menu == menuHelp {
 			c.drawHelp(&frame, setCell, cols, rows)
 		} else if c.menu == menuSessions {
-			c.drawSessionsMenu(&frame, setCell, cols, rows, s.sessionName(), opts)
+			c.drawSessionsMenu(&frame, setCell, cols, rows, s.sessionName())
 		} else if c.menu == menuLayouts {
 			c.drawLayoutsMenu(&frame, setCell, cols, rows, nextLayoutName(c.layoutsList))
 		} else if c.menu == menuPasteHistory {
@@ -156,7 +157,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 		}
 		frame.CursorVisible = false
 		if c.copyMode != nil && c.copyMode.open {
-			c.drawCopyStatusBar(setCell, opts, cols, rows, c.copyMode)
+			c.drawCopyStatusBar(setCell, cols, rows, c.copyMode)
 		}
 		return render()
 	}
@@ -367,7 +368,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 	// status line under the split layout, so the copy view keeps the pane's full
 	// height and the tabs/clock make way for the copy state.
 	if c.copyMode != nil && c.copyMode.open {
-		c.drawCopyStatusBar(setCell, opts, cols, rows, c.copyMode)
+		c.drawCopyStatusBar(setCell, cols, rows, c.copyMode)
 	} else {
 		c.drawStatusBar(&frame, setCell, s, opts, cols, rows)
 	}

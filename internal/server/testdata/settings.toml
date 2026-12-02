@@ -1,8 +1,6 @@
 [appearance]
   theme = "dracula"
   status_bar_clock = "Off"
-  status_bar_color = "Teal"
-  active_pane_border = "Pink"
   cursor_shape = "Bar"
   cursor_blink = "On"
 
@@ -18,5 +16,4 @@
   confirm_shutdown = "Off"
 
 [copy]
-  status_line_color = "Navy"
   copy_key = "Ctrl-Insert"

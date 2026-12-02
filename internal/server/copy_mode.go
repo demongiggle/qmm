@@ -791,13 +791,12 @@ func (c *compositor) drawCopyMode(setCell copyCellSetter, st *copyModeState) {
 
 // drawCopyStatusBar paints the copy-mode status line over the session status
 // bar. Covering the bar keeps the pane's last row for scrollback and makes the
-// copy state obvious: the line uses its own configurable palette instead of
-// the session tabs and clock.
-func (c *compositor) drawCopyStatusBar(setCell helpSetCell, opts *settingsState, cols, rows int, st *copyModeState) {
+// copy state obvious with a distinct style from the active theme.
+func (c *compositor) drawCopyStatusBar(setCell helpSetCell, cols, rows int, st *copyModeState) {
 	if cols < 1 || rows < 1 {
 		return
 	}
-	style := opts.copyStatusStyle()
+	style := c.chrome.copyStatus
 	y := rows - 1
 	for x := 0; x < cols; x++ {
 		setCell(x, y, ' ', style.fg, style.bg, 0)

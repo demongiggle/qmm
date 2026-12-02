@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"strings"
 	"testing"
@@ -47,24 +46,19 @@ func TestPrefixSOpensCategorizedSettings(t *testing.T) {
 	text := frameText(f)
 	for _, want := range []string{
 		"QMM SETTINGS", "Appearance", "Panes", "Layout", "Session",
-		"Theme", "[Default (terminal)]", "Status bar clock", "Status bar color", "[Theme]",
-		"Active pane border", "Cursor shape", "Cursor blink",
+		"Theme", "[Default (terminal)]", "Status bar clock", "Cursor shape", "Cursor blink",
 		"Pane number timeout", "Double-click zoom", "Keyboard resize step",
 		"Automatic window names", "Confirm shutdown", "[On]",
-		"[Block]", "[Off]", "[2s]", "[2 cells]", "r reload", "q close",
+		"[Block]", "[Off]", "[2s]", "[2 cells]", "Copy mode", "Copy selection key",
+		"[Ctrl-Y]", "r reload", "q/Esc close",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("settings frame missing %q:\n%s", want, text)
 		}
 	}
-	// The page scrolls by one row at 80x24; End reveals the Copy mode options.
-	s.handleInput(c, []byte("\x1b[F"))
-	text = frameText(*c.frame)
-	for _, want := range []string{
-		"Copy mode", "Status line color", "[Theme]", "Copy selection key", "[Ctrl-Y]",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("scrolled settings frame missing %q:\n%s", want, text)
+	for _, removed := range []string{"Status bar color", "Active pane border", "Status line color"} {
+		if strings.Contains(text, removed) {
+			t.Errorf("settings frame still shows %q:\n%s", removed, text)
 		}
 	}
 	if f.CursorVisible || len(f.Panes) != 0 || len(f.Splitters) != 0 || len(f.Tabs) != 0 {
@@ -87,27 +81,16 @@ func TestSettingsNavigationAndAdjustment(t *testing.T) {
 	fireBinding(s, c, "s")
 
 	s.handleInput(c, []byte("\x1b[B"))
-	if c.settingsCursor != 1 {
-		t.Fatalf("down arrow cursor = %d, want 1", c.settingsCursor)
+	if want := settingCursorIndex(t, settingStatusClock); c.settingsCursor != want {
+		t.Fatalf("down arrow cursor = %d, want Status bar clock at %d", c.settingsCursor, want)
 	}
-	// The active pane border sits below the theme and status-bar rows.
-	s.handleInput(c, []byte("\x1b[B"))
-	s.handleInput(c, []byte("\x1b[B"))
-	if want := settingCursorIndex(t, settingBorderColor); c.settingsCursor != want {
-		t.Fatalf("cursor = %d, want Active pane border at %d", c.settingsCursor, want)
-	}
-	// Theme -> Green -> Cyan.
 	s.handleInput(c, []byte("\x1b[C"))
-	s.handleInput(c, []byte("\x1b[C"))
-	if got := s.sess.opts().borderColor(); got != 39 {
-		t.Fatalf("right arrow border color = %d, want cyan 39", got)
-	}
-	if text := frameText(*c.frame); !strings.Contains(text, "Cyan") {
-		t.Errorf("settings frame did not show the new value:\n%s", text)
+	if s.sess.opts().showClock() {
+		t.Fatal("right arrow did not turn the clock off")
 	}
 	s.handleInput(c, []byte("\x1b[D"))
-	if got := s.sess.opts().borderColor(); got != 46 {
-		t.Fatalf("left arrow border color = %d, want green 46", got)
+	if !s.sess.opts().showClock() {
+		t.Fatal("left arrow did not turn the clock back on")
 	}
 
 	s.handleInput(c, []byte("\x1b[F")) // End
@@ -216,40 +199,6 @@ func TestSettingsValuesAffectBehavior(t *testing.T) {
 		off := (&clientView{}).compose(s, 80, 24, true)
 		if got := cellAt(off, 72, 23).Ch; got != ' ' {
 			t.Fatalf("clock hidden cell = %q, want blank", got)
-		}
-	})
-
-	t.Run("status bar color", func(t *testing.T) {
-		s := newTestSession()
-		f := (&clientView{}).compose(s, 80, 24, true)
-		// Column 60 is empty bar, past the single window tab and before the clock.
-		if got := cellAt(f, 60, 23).BG; got != colBarBG {
-			t.Fatalf("default status bar BG = %d, want the Slate palette %d", got, colBarBG)
-		}
-		navy := statusColorIndex(t, "Navy")
-		s.opts().setByID(settingStatusBarColor, statusSettingIndex(t, "Navy"))
-		f = (&clientView{}).compose(s, 80, 24, true)
-		if got := cellAt(f, 60, 23).BG; got != statusBarColors[navy].bg {
-			t.Fatalf("status bar BG = %d, want Navy %d", got, statusBarColors[navy].bg)
-		}
-		if got := cellAt(f, 60, 23).FG; got != statusBarColors[navy].fg {
-			t.Fatalf("status bar FG = %d, want Navy %d", got, statusBarColors[navy].fg)
-		}
-		// The active tab keeps the border color, whatever the bar color is.
-		if got := cellAt(f, f.Tabs[0].Start, 23); got.BG != accentColorCodes[0] || got.FG != colBarActiveFG {
-			t.Fatalf("active tab colors = %d/%d, want %d/%d", got.FG, got.BG, colBarActiveFG, accentColorCodes[0])
-		}
-	})
-
-	t.Run("active border color", func(t *testing.T) {
-		s := newTestSession()
-		s.opts().setByID(settingBorderColor, accentSettingIndex(t, "Cyan"))
-		f := (&clientView{}).compose(s, 80, 24, true)
-		if got := cellAt(f, 40, 5).FG; got != 39 {
-			t.Fatalf("active border FG = %d, want cyan 39", got)
-		}
-		if got := cellAt(f, f.Tabs[0].Start, 23).BG; got != 39 {
-			t.Fatalf("active tab BG = %d, want cyan 39", got)
 		}
 	})
 
@@ -370,109 +319,10 @@ func TestSettingsOverlayIsPerClientButValuesAreShared(t *testing.T) {
 	c2.setMenu(menuSettings)
 	c2.forceFull = true
 	s.broadcast()
-	for c1.settingsCursor < settingCursorIndex(t, settingBorderColor) {
-		s.handleInput(c1, []byte("\x1b[B"))
+	s.handleInput(c1, []byte("\x1b[C"))
+	if !strings.Contains(frameText(*c2.frame), "Catppuccin Mocha · Dark") {
+		t.Error("second client's settings page did not see the shared theme")
 	}
-	s.handleInput(c1, []byte("\x1b[C")) // Theme -> Green
-	s.handleInput(c1, []byte("\x1b[C")) // Green -> Cyan, shared value
-	if !strings.Contains(frameText(*c2.frame), "Cyan") {
-		t.Error("second client's settings page did not see the shared value")
-	}
-}
-
-// TestStatusBarPaletteIsRichAndConsistent guards the shared status-bar palette:
-// both bars pick from it, so names must stay unique and every choice readable.
-func TestStatusBarPaletteIsRichAndConsistent(t *testing.T) {
-	if len(statusBarNames) != len(statusBarColors) {
-		t.Fatalf("palette names = %d, colors = %d", len(statusBarNames), len(statusBarColors))
-	}
-	if len(statusBarNames) < 10 {
-		t.Fatalf("palette has %d choices, want at least 10", len(statusBarNames))
-	}
-	names := map[string]bool{}
-	backgrounds := map[int32]bool{}
-	for i, name := range statusBarNames {
-		if names[name] {
-			t.Errorf("duplicate palette name %q", name)
-		}
-		names[name] = true
-		style := statusBarColors[i]
-		if backgrounds[style.bg] {
-			t.Errorf("duplicate palette background %d", style.bg)
-		}
-		backgrounds[style.bg] = true
-		if style.bg < 16 || style.bg > 236 {
-			t.Errorf("%s background %d is not a dark palette shade", name, style.bg)
-		}
-		if style.fg < 240 && style.fg != colBarFG {
-			t.Errorf("%s text color %d may be unreadable on its background", name, style.fg)
-		}
-	}
-	// Configs written by older builds name these values; keep them valid.
-	for _, name := range []string{"Blue", "Purple", "Green", "Amber"} {
-		if !names[name] {
-			t.Errorf("legacy palette name %q disappeared", name)
-		}
-	}
-}
-
-// TestAccentPaletteIsRichAndConsistent guards the palette shared by the active
-// pane border and the active status-bar tab: the tab draws its dark bold label
-// straight onto the accent, so every choice must stay bright enough to read.
-func TestAccentPaletteIsRichAndConsistent(t *testing.T) {
-	if len(accentColorNames) != len(accentColorCodes) {
-		t.Fatalf("accent names = %d, codes = %d", len(accentColorNames), len(accentColorCodes))
-	}
-	if len(accentColorNames) < 10 {
-		t.Fatalf("accent palette has %d choices, want at least 10", len(accentColorNames))
-	}
-	names := map[string]bool{}
-	codes := map[int32]bool{}
-	for i, name := range accentColorNames {
-		if names[name] {
-			t.Errorf("duplicate accent name %q", name)
-		}
-		names[name] = true
-		code := accentColorCodes[i]
-		if codes[code] {
-			t.Errorf("duplicate accent color %d", code)
-		}
-		codes[code] = true
-		if got := xtermLuminance(code); got < 0.15 {
-			t.Errorf("%s accent %d is too dark for the dark tab label (luminance %.2f)", name, code, got)
-		}
-	}
-	// Configs written by older builds name these values; keep them valid.
-	for _, name := range []string{"Green", "Cyan", "Yellow", "Magenta"} {
-		if !names[name] {
-			t.Errorf("legacy accent name %q disappeared", name)
-		}
-	}
-	// The active tab pairs the accent with a dark label.
-	if colBarActiveFG > 16 {
-		t.Errorf("active tab label color %d is not dark; the accent palette assumes it", colBarActiveFG)
-	}
-}
-
-// xtermLuminance approximates the relative luminance of a 6x6x6-cube xterm-256
-// color, which is enough to reject accents that would swallow the tab label.
-func xtermLuminance(idx int32) float64 {
-	if idx < 16 || idx > 231 {
-		return 1
-	}
-	n := int(idx) - 16
-	levels := []int{n / 36, (n / 6) % 6, n % 6}
-	lum := 0.0
-	weights := []float64{0.2126, 0.7152, 0.0722}
-	for i, level := range levels {
-		channel := 0.0
-		if level > 0 {
-			channel = float64(55+level*40) / 255
-			channel = math.Pow((channel+0.055)/1.055, 2.4)
-		}
-		lum += weights[i] * channel
-	}
-	return lum
 }
 
 func settingsRowY(t *testing.T, f protocol.Frame, label string) int {
@@ -519,72 +369,19 @@ func checkValueChip(t *testing.T, f protocol.Frame, y int, value string, fg, bg 
 	t.Fatalf("row %d has no %s chip", y, chip)
 }
 
-// TestSettingsColorRowsPreviewTheirPalette keeps the settings page honest: the
-// status bar, status line, and active accent options must show the colors they
-// select instead of a generic highlight.
-func TestSettingsColorRowsPreviewTheirPalette(t *testing.T) {
+func TestSettingsThemePreview(t *testing.T) {
 	s, c := newHelpServer(80, 26)
-	opts := s.sess.opts()
-	navy := statusColorIndex(t, "Navy")
-	olive := statusColorIndex(t, "Olive")
-	pink := accentColorIndex(t, "Pink")
-	opts.setByID(settingStatusBarColor, statusSettingIndex(t, "Navy"))
-	opts.setByID(settingCopyStatusColor, statusSettingIndex(t, "Olive"))
-	opts.setByID(settingBorderColor, accentSettingIndex(t, "Pink"))
 	fireBinding(s, c, "s")
-	// The page holds 20 rows, so scroll to the end to keep the copy-mode color
-	// row visible alongside the appearance ones.
-	s.handleInput(c, []byte("G"))
 	f := *c.frame
+	checkValueChip(t, f, settingsRowY(t, f, "Theme"), "Default (terminal)", colBarFG, colBarBG)
 
-	bar := statusBarColors[navy]
-	checkValueChip(t, f, settingsRowY(t, f, "Status bar color"), "Navy", bar.fg, bar.bg)
-	line := statusBarColors[olive]
-	checkValueChip(t, f, settingsRowY(t, f, "Status line color"), "Olive", line.fg, line.bg)
-	// The accent previews the active tab: a dark label on the accent color.
-	checkValueChip(t, f, settingsRowY(t, f, "Active pane border"), "Pink", colBarActiveFG, accentColorCodes[pink])
-
-	// Cycling the value updates the preview on the selected row.
-	opts.setByID(settingBorderColor, 0)    // Theme
-	opts.setByID(settingStatusBarColor, 0) // Theme
-	s.handleInput(c, []byte("\x1b[H"))     // Home: Theme is selected
-	s.handleInput(c, []byte("\x1b[B"))     // Status bar clock
-	s.handleInput(c, []byte("\x1b[B"))     // Status bar color
-	s.handleInput(c, []byte("\x1b[C"))     // Theme -> Slate
-	s.handleInput(c, []byte("\x1b[C"))     // Slate -> Blue
+	s.handleInput(c, []byte("\x1b[C"))
 	f = *c.frame
-	blue := statusBarColors[1]
-	checkValueChip(t, f, settingsRowY(t, f, "Status bar color"), "Blue", blue.fg, blue.bg)
-	checkValueChip(t, f, settingsRowY(t, f, "Active pane border"), "Theme", colBarActiveFG, accentColorCodes[0])
+	ch := s.sess.opts().chrome()
+	checkValueChip(t, f, settingsRowY(t, f, "Theme"), "Catppuccin Mocha · Dark", ch.statusBar.fg, ch.statusBar.bg)
 
-	// Options that are not colors keep the selected-row highlight.
-	s.handleInput(c, []byte("\x1b[B")) // Active pane border
-	s.handleInput(c, []byte("\x1b[B")) // Cursor shape
+	s.handleInput(c, []byte("\x1b[B"))
+	s.handleInput(c, []byte("\x1b[B"))
 	f = *c.frame
-	checkValueChip(t, f, settingsRowY(t, f, "Cursor shape"), "Block", colBarActiveFG, accentColorCodes[0])
-}
-
-func accentColorIndex(t *testing.T, name string) int {
-	t.Helper()
-	for i, n := range accentColorNames {
-		if n == name {
-			return i
-		}
-	}
-	t.Fatalf("accent %q is not in the palette", name)
-	return 0
-}
-
-// accentSettingIndex is the settings-page value index for an accent, with
-// index 0 reserved for Theme.
-func accentSettingIndex(t *testing.T, name string) int {
-	t.Helper()
-	return accentColorIndex(t, name) + 1
-}
-
-// statusSettingIndex is the settings-page value index for a status palette,
-// with index 0 reserved for Theme.
-func statusSettingIndex(t *testing.T, name string) int {
-	t.Helper()
-	return statusColorIndex(t, name) + 1
+	checkValueChip(t, f, settingsRowY(t, f, "Cursor shape"), "Block", ch.activeFG, ch.activeBorder)
 }
