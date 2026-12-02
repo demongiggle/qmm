@@ -348,12 +348,9 @@ func sessionsMenuFooter(view sessionsMenuView, loading, naming bool) string {
 	return " ↑/↓ Enter switch · n new · r refresh · q/Esc close "
 }
 
-func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell, cols, rows int, currentName string, opts *settingsState) {
+func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell, cols, rows int, currentName string) {
 	if cols < minCols || rows < minRows {
 		return
-	}
-	if opts == nil {
-		opts = &settingsState{}
 	}
 	view := buildSessionsMenuView(cols, rows, c.sessionsCursor, c.sessionsTop, c.sessionsList, c.sessionsNaming, c.sessionsError)
 	c.sessionsCursor, c.sessionsTop = view.cursor, view.top
@@ -383,7 +380,7 @@ func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell
 		if idx >= len(view.lines) {
 			break
 		}
-		c.drawSessionsMenuLine(setCell, innerX, y0+1+i, width, view.lines[idx], view.cursor, currentName, c.sessionsNaming, c.sessionsInput, nextAuto, opts)
+		c.drawSessionsMenuLine(setCell, innerX, y0+1+i, width, view.lines[idx], view.cursor, currentName, c.sessionsNaming, c.sessionsInput, nextAuto)
 	}
 }
 
@@ -396,7 +393,6 @@ func (c *compositor) drawSessionsMenuLine(
 	naming bool,
 	input string,
 	nextAuto string,
-	opts *settingsState,
 ) {
 	if line.blank {
 		return
@@ -476,7 +472,7 @@ func (c *compositor) drawSessionsMenuLine(
 	if badge != "" {
 		bw := uniseg.StringWidth(badge)
 		rx -= bw
-		bfg, bbg := c.chrome.activeFG, opts.borderColor()
+		bfg, bbg := c.chrome.activeFG, c.chrome.activeBorder
 		for i := 0; i < bw; i++ {
 			setCell(rx+i, y, ' ', bfg, bbg, protocol.StyleBold)
 		}

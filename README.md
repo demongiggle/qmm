@@ -249,11 +249,9 @@ key to close it. The menu is local to the attached client.
 `Ctrl-r` to reload external config edits, or `q`, `Esc`, `Ctrl-c`, `s`, or
 `Ctrl-a` `s` to close.
 
-Tune thirteen values: a theme, the status clock, status bar color, active
-border color, cursor shape (`Block`, `Underline`, or `Bar`), cursor blink,
-pane-number timeout, double-click zoom, keyboard resize step, automatic window
-names, shutdown confirmation, the copy status line color, and the copy-selection
-key.
+Settings include the theme, status clock, cursor shape (`Block`, `Underline`, or
+`Bar`), cursor blink, pane-number timeout, double-click zoom, keyboard resize
+step, automatic window names, shutdown confirmation, and the copy-selection key.
 
 **Theme** selects one of the built-in palettes or **Default (terminal)**. A
 named theme colors every piece of qmm chrome — status and copy bars, borders,
@@ -265,21 +263,14 @@ text. Truecolor RGB output is left untouched. The default theme preserves the
 classic qmm colors and does not change pane output. Themes are saved as
 `theme` under `[appearance]` in `config.toml`.
 
-The status bar color, copy status line color, and active border color default
-to **Theme**, so they follow the selected palette. Choosing **Slate**, **Blue**,
-or one of the explicit accent colors overrides that part of the theme. Both bars
-share an eleven-color palette — **Slate**, **Blue**, **Navy**, **Teal**,
-**Green**, **Olive**, **Amber**, **Orange**, **Red**, **Purple**, and
-**Magenta** — so the session bar and the copy line can be told apart at a
-glance. The active border color comes from its own twelve-color accent palette
-— **Green**, **Cyan**, **Yellow**, **Magenta**, **Blue**, **Lime**, **Amber**,
-**Orange**, **Red**, **Pink**, **Purple**, and **White** — and paints both the
-active pane's border and its tab in the status bar. Some names appear in both
-palettes: a bar color is a dark background, an accent a bright highlight, and
-the settings page previews each choice on its value chip so the difference is
-visible before the page is closed. The default caret is a steady block; turn
-**Cursor blink** on for the 500 ms blink cycle. **Cursor shape** uses the host
-terminal's native DECSCUSR caret — steady block, underline, or bar — so the
+The selected theme sets the status bar and copy status line colors and uses its
+accent for the active pane border and active window tab. Existing config files
+can still be loaded with `status_bar_color`, `active_pane_border`, and
+`status_line_color` entries. qmm ignores those entries and drops them when it
+next saves settings.
+
+The default caret is a steady block. Turn **Cursor blink** on for the 500 ms
+blink cycle. **Cursor shape** uses the host terminal's native DECSCUSR caret — steady block, underline, or bar — so the
 underlying pane text stays visible. qmm toggles that caret's visibility for
 blinking, keeping its rate independent of pane output and frame rate.
 Applications still control cursor visibility; their own DECSCUSR style requests
@@ -399,12 +390,7 @@ them. If copies seem to do nothing, use `y`, `Enter`, or `Ctrl-c` with an
 active keyboard selection, or pick another key — a mouse selection copies with
 the configured key only, since every other key belongs to the pane. The
 [terminal copy-key investigation](docs/investigations/terminal-copy-keys-2026.md)
-has the details and the per-terminal workarounds. The copy status line color
-(**Status line color** in the settings page, or `status_line_color` under
-`[copy]`) defaults to **Blue** — deliberately unlike the grey session bar, so
-the two lines are never confused. It shares its palette with **Status bar
-color** (`status_bar_color` under `[appearance]`), where **Slate** keeps the
-classic grey bar.
+has the details and the per-terminal workarounds.
 
 Motions accept a numeric prefix (`10j`, `3w`), and the view follows the
 cursor. `y` with no active selection copies the current line. Copied text goes

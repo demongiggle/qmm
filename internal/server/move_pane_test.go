@@ -263,8 +263,8 @@ func TestMouseMovePreviewClearsSelectionKeepsTabPositionsAndCommits(t *testing.T
 	}
 	// Target tab (index 1) should be highlighted with active accent background.
 	tab1Cell := cellAt(*c.frame, c.frame.Tabs[1].Start, 23)
-	if tab1Cell.BG != s.sess.opts().borderColor() {
-		t.Fatalf("target tab BG = %d, want %d", tab1Cell.BG, s.sess.opts().borderColor())
+	if tab1Cell.BG != s.sess.opts().chrome().activeBorder {
+		t.Fatalf("target tab BG = %d, want %d", tab1Cell.BG, s.sess.opts().chrome().activeBorder)
 	}
 
 	// Slide off tabs (MoveTargetNone): preview clears target but stays in mouse mode.

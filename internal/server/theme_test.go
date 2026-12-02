@@ -38,10 +38,10 @@ func TestDefaultChromeMatchesLegacyColors(t *testing.T) {
 	if c.background != colDefault || c.text != colDefault {
 		t.Fatalf("default chrome bg/text = %d/%d, want terminal default", c.background, c.text)
 	}
-	if c.border != colBorder || c.activeBorder != accentColorCodes[0] || c.activeFG != colBarActiveFG {
+	if c.border != colBorder || c.activeBorder != 46 || c.activeFG != colBarActiveFG {
 		t.Fatalf("default border chrome = %+v", c)
 	}
-	if c.statusBar != statusBarColors[0] || c.copyStatus != statusBarColors[1] {
+	if c.statusBar != (statusBarStyle{bg: 236, fg: 248, accent: 46}) || c.copyStatus != (statusBarStyle{bg: 24, fg: 250, accent: 195}) {
 		t.Fatalf("default bars = %+v / %+v", c.statusBar, c.copyStatus)
 	}
 	if c.help.backdrop != colHelpBackdrop || c.help.panelBG != colHelpPanelBG ||
@@ -56,7 +56,7 @@ func TestDefaultChromeMatchesLegacyColors(t *testing.T) {
 	}
 }
 
-func TestThemeChromeDerivationAndOverrides(t *testing.T) {
+func TestThemeChromeDerivation(t *testing.T) {
 	p, ok := theme.Lookup("dracula")
 	if !ok {
 		t.Fatal("dracula missing")
@@ -79,25 +79,6 @@ func TestThemeChromeDerivationAndOverrides(t *testing.T) {
 	}
 	if c.help.backdrop == c.help.panelBG {
 		t.Fatal("help backdrop and panel share a theme surface")
-	}
-
-	s := newTestSession()
-	setTheme(t, s.opts(), "dracula")
-	s.opts().setByID(settingStatusBarColor, statusSettingIndex(t, "Navy"))
-	s.opts().setByID(settingCopyStatusColor, statusSettingIndex(t, "Green"))
-	s.opts().setByID(settingBorderColor, accentSettingIndex(t, "Pink"))
-	c = s.opts().chrome()
-	if c.statusBar != statusBarColors[statusColorIndex(t, "Navy")] {
-		t.Fatalf("status override = %+v", c.statusBar)
-	}
-	if c.copyStatus != statusBarColors[statusColorIndex(t, "Green")] {
-		t.Fatalf("copy override = %+v", c.copyStatus)
-	}
-	if got, want := c.activeBorder, accentColorCodes[accentColorIndex(t, "Pink")]; got != want {
-		t.Fatalf("border override = %#x, want %#x", got, want)
-	}
-	if c.activeFG != colBarActiveFG {
-		t.Fatalf("explicit border label FG = %d, want %d", c.activeFG, colBarActiveFG)
 	}
 }
 
@@ -149,8 +130,12 @@ func TestComposeAppliesThemeToPaneAndChrome(t *testing.T) {
 	if got, want := cellAt(f, 40, 5).FG, protocolRGB(theme.Color(p.Accent)); got != want {
 		t.Errorf("active border FG = %#x, want accent %#x", got, want)
 	}
-	if got, want := cellAt(f, 60, 23).BG, chromeForPalette(p).statusBar.bg; got != want {
-		t.Errorf("status bar BG = %#x, want %#x", got, want)
+	ch := chromeForPalette(p)
+	if bar := cellAt(f, 60, 23); bar.FG != ch.statusBar.fg || bar.BG != ch.statusBar.bg {
+		t.Errorf("status bar colors = %#x/%#x, want %#x/%#x", bar.FG, bar.BG, ch.statusBar.fg, ch.statusBar.bg)
+	}
+	if tab := cellAt(f, f.Tabs[0].Start, 23); tab.FG != ch.activeFG || tab.BG != ch.activeBorder {
+		t.Errorf("active tab colors = %#x/%#x, want %#x/%#x", tab.FG, tab.BG, ch.activeFG, ch.activeBorder)
 	}
 }
 
@@ -198,6 +183,9 @@ func TestThemeAppliesToOverlaysAndCopyMode(t *testing.T) {
 	if cur.BG != ch.copyCursorBG || cur.FG != ch.copyCursorFG {
 		t.Errorf("copy cursor = %#x/%#x, want %#x/%#x", cur.FG, cur.BG, ch.copyCursorFG, ch.copyCursorBG)
 	}
+	if bar := cellAt(*c.frame, 1, 23); bar.FG != ch.copyStatus.accent || bar.BG != ch.copyStatus.bg {
+		t.Errorf("copy status colors = %#x/%#x, want %#x/%#x", bar.FG, bar.BG, ch.copyStatus.accent, ch.copyStatus.bg)
+	}
 }
 
 func TestEveryThemeChromeIsDistinctAndReadable(t *testing.T) {
@@ -221,7 +209,7 @@ func TestEveryThemeChromeIsDistinctAndReadable(t *testing.T) {
 	}
 }
 
-func TestThemeConfigRoundTripMigrationAndValidation(t *testing.T) {
+func TestThemeConfigRoundTripAndValidation(t *testing.T) {
 	t.Run("round trip", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.toml")
 		st := defaultSettings()
@@ -242,73 +230,6 @@ func TestThemeConfigRoundTripMigrationAndValidation(t *testing.T) {
 		}
 		if got := loaded.themePalette().ID; got != "dracula" {
 			t.Fatalf("loaded theme = %q, want dracula", got)
-		}
-	})
-
-	t.Run("old defaults migrate", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "config.toml")
-		body := `[appearance]
-status_bar_color = "Slate"
-active_pane_border = "Green"
-
-[copy]
-status_line_color = "Blue"
-`
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		st, warning := loadConfig(path)
-		if warning != nil {
-			t.Fatalf("load warning: %+v", *warning)
-		}
-		for _, id := range []settingID{settingStatusBarColor, settingCopyStatusColor, settingBorderColor} {
-			if _, ok := st.paletteOverride(id); ok {
-				t.Errorf("%s still has an explicit override", id)
-			}
-		}
-	})
-
-	t.Run("present empty theme keeps explicit old colors", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "config.toml")
-		if err := os.WriteFile(path, []byte(`[appearance]
-theme = ""
-status_bar_color = "Slate"
-`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		st, warning := loadConfig(path)
-		if warning != nil {
-			t.Fatalf("load config: %+v", warning)
-		}
-		if got, ok := st.paletteOverride(settingStatusBarColor); !ok || got != statusColorIndex(t, "Slate") {
-			t.Errorf("empty theme should keep explicit Slate, got %d/%v", got, ok)
-		}
-	})
-
-	t.Run("custom values stay explicit", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "config.toml")
-		body := `[appearance]
-status_bar_color = "Navy"
-active_pane_border = "Pink"
-
-[copy]
-status_line_color = "Olive"
-`
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		st, warning := loadConfig(path)
-		if warning != nil {
-			t.Fatalf("load warning: %+v", *warning)
-		}
-		if got, ok := st.paletteOverride(settingStatusBarColor); !ok || got != statusColorIndex(t, "Navy") {
-			t.Errorf("status override = %d/%v", got, ok)
-		}
-		if got, ok := st.paletteOverride(settingBorderColor); !ok || got != accentColorIndex(t, "Pink") {
-			t.Errorf("border override = %d/%v", got, ok)
-		}
-		if got, ok := st.paletteOverride(settingCopyStatusColor); !ok || got != statusColorIndex(t, "Olive") {
-			t.Errorf("copy override = %d/%v", got, ok)
 		}
 	})
 

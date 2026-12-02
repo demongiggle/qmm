@@ -125,12 +125,12 @@ func TestComposePreservesPaneAndWindowColors(t *testing.T) {
 		t.Fatal("missing status bar tabs")
 	}
 	tab := cellAt(f, f.Tabs[0].Start, 23)
-	if tab.FG != colBarActiveFG || tab.BG != accentColorCodes[0] {
-		t.Errorf("active tab colors = %d/%d, want %d/%d", tab.FG, tab.BG, colBarActiveFG, accentColorCodes[0])
+	if tab.FG != colBarActiveFG || tab.BG != colActiveBorder {
+		t.Errorf("active tab colors = %d/%d, want %d/%d", tab.FG, tab.BG, colBarActiveFG, colActiveBorder)
 	}
 	border := cellAt(f, 40, 5)
-	if border.FG != accentColorCodes[0] {
-		t.Errorf("active border color = %d, want %d", border.FG, accentColorCodes[0])
+	if border.FG != colActiveBorder {
+		t.Errorf("active border color = %d, want %d", border.FG, colActiveBorder)
 	}
 }
 

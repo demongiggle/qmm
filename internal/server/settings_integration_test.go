@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/theme"
 )
 
 func hasStyledCellAt(f protocol.Frame, x, y int, ch rune, fg int32) bool {
@@ -51,17 +52,15 @@ func TestSettingsPageViaPrefix(t *testing.T) {
 		return f.Full && strings.Contains(text, "QMM SETTINGS") && strings.Contains(text, "Appearance")
 	})
 
-	// Move to "Active pane border" and cycle Theme -> Green -> Cyan. The theme
-	// row precedes the appearance rows, so it is three rows down from the top.
-	for _, seq := range []string{"\x1b[B", "\x1b[B", "\x1b[B", "\x1b[C", "\x1b[C"} {
-		if err := c.codec.Send(protocol.Input{Data: []byte(seq)}); err != nil {
-			t.Fatalf("settings key %q: %v", seq, err)
-		}
+	// Select the first named theme from the Theme row.
+	if err := c.codec.Send(protocol.Input{Data: []byte("\x1b[C")}); err != nil {
+		t.Fatalf("cycle theme: %v", err)
 	}
 	c.waitForFrame(func(f protocol.Frame) bool {
-		return f.Full && strings.Contains(frameText(f), "Cyan")
+		return f.Full && strings.Contains(frameText(f), "Catppuccin Mocha · Dark")
 	})
 
+	p, _ := theme.Lookup("catppuccin-mocha")
 	if err := c.codec.Send(protocol.Input{Data: []byte("q")}); err != nil {
 		t.Fatalf("close settings: %v", err)
 	}
@@ -69,7 +68,7 @@ func TestSettingsPageViaPrefix(t *testing.T) {
 		if !f.Full || strings.Contains(frameText(f), "QMM SETTINGS") {
 			return false
 		}
-		return hasStyledCellAt(f, splitX, 5, '│', 39)
+		return hasStyledCellAt(f, splitX, 5, '│', protocolRGB(theme.Color(p.Accent)))
 	})
 
 	if err := c.codec.Send(protocol.Shutdown{}); err != nil {
