@@ -35,8 +35,6 @@ const (
 	colPaneNumberActiveBord int32 = 46
 	colPaneNumberActiveFG   int32 = 46
 	colPaneNumberShadowBG   int32 = 232
-	colPaneNumberHintFG     int32 = 16
-	colPaneNumberHintBG     int32 = 46
 )
 
 // Each glyph is a 3x5 mask. Marked cells are drawn with solid blocks so the
@@ -273,7 +271,7 @@ func (c *compositor) drawDisplayPanes(frame *protocol.Frame, setCell helpSetCell
 	for _, p := range panes {
 		c.drawPaneNumber(setCell, p)
 	}
-	drawDisplayPanesHint(frame, setCell, cols, rows, maxNumber+1, c.displayPanesInput, showClock, c.chrome.paneNumber)
+	drawDisplayPanesHint(frame, setCell, cols, rows, maxNumber+1, c.displayPanesInput, showClock, c.chrome.modeStatus)
 }
 
 func clipPaneNumberRect(p protocol.PaneRect, cols, rows int) protocol.PaneRect {
@@ -445,7 +443,7 @@ func drawMinimalPaneNumber(setCell helpSetCell, p protocol.PaneRect, label, inpu
 	}
 }
 
-func drawDisplayPanesHint(frame *protocol.Frame, setCell helpSetCell, cols, rows, count int, input string, showClock bool, pn paneNumberColors) {
+func drawDisplayPanesHint(frame *protocol.Frame, setCell helpSetCell, cols, rows, count int, input string, showClock bool, bar statusBarStyle) {
 	y := rows - 1
 	start := 0
 	for _, tab := range frame.Tabs {
@@ -461,9 +459,6 @@ func drawDisplayPanesHint(frame *protocol.Frame, setCell helpSetCell, cols, rows
 	width := end - start
 	if width <= 0 {
 		return
-	}
-	for x := start; x < end; x++ {
-		setCell(x, y, ' ', pn.hintFG, pn.hintBG, 0)
 	}
 	hint := ""
 	switch {
@@ -481,5 +476,5 @@ func drawDisplayPanesHint(frame *protocol.Frame, setCell helpSetCell, cols, rows
 			hint = fmt.Sprintf(" pane 0-%d ", count-1)
 		}
 	}
-	putHelpText(setCell, start, y, width, fitHelpText(hint, width), pn.hintFG, pn.hintBG, protocol.StyleBold)
+	putHelpText(setCell, start, y, width, fitHelpText(hint, width), bar.accent, bar.bg, protocol.StyleBold)
 }

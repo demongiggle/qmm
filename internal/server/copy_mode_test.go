@@ -343,7 +343,7 @@ func TestCopyModeStaysInsideItsPane(t *testing.T) {
 		t.Fatalf("session tabs survived under the copy status line:\n%s", bar)
 	}
 	ch := s.sess.opts().chrome()
-	copyStyle := ch.copyStatus
+	copyStyle := ch.modeStatus
 	if got := cellAt(f, 0, barY).BG; got != copyStyle.bg {
 		t.Fatalf("copy status background = %d, want %d", got, copyStyle.bg)
 	}

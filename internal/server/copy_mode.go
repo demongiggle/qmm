@@ -796,7 +796,7 @@ func (c *compositor) drawCopyStatusBar(setCell helpSetCell, cols, rows int, st *
 	if cols < 1 || rows < 1 {
 		return
 	}
-	style := c.chrome.copyStatus
+	style := c.chrome.modeStatus
 	y := rows - 1
 	for x := 0; x < cols; x++ {
 		setCell(x, y, ' ', style.fg, style.bg, 0)

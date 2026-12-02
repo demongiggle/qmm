@@ -526,7 +526,7 @@ func drawMovePaneBanner(setCell helpSetCell, r layout.Rect, label string, fg, bg
 	putHelpText(setCell, r.X, r.Y, r.W, text, fg, bg, protocol.StyleBold)
 }
 
-func drawMovePaneStatusHint(frame *protocol.Frame, setCell helpSetCell, cols, rows int, mv *paneMoveState, s *session, showClock bool, pn paneNumberColors) {
+func drawMovePaneStatusHint(frame *protocol.Frame, setCell helpSetCell, cols, rows int, mv *paneMoveState, s *session, showClock bool, bar statusBarStyle) {
 	if mv == nil {
 		return
 	}
@@ -545,9 +545,6 @@ func drawMovePaneStatusHint(frame *protocol.Frame, setCell helpSetCell, cols, ro
 	width := end - start
 	if width <= 0 {
 		return
-	}
-	for x := start; x < end; x++ {
-		setCell(x, y, ' ', pn.hintFG, pn.hintBG, 0)
 	}
 	var hint string
 	if mv.mode == paneMoveMouse {
@@ -578,5 +575,5 @@ func drawMovePaneStatusHint(frame *protocol.Frame, setCell helpSetCell, cols, ro
 			hint = fmt.Sprintf(" → %s · Enter ", target)
 		}
 	}
-	putHelpText(setCell, start, y, width, fitHelpText(hint, width), pn.hintFG, pn.hintBG, protocol.StyleBold)
+	putHelpText(setCell, start, y, width, fitHelpText(hint, width), bar.accent, bar.bg, protocol.StyleBold)
 }

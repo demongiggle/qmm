@@ -152,9 +152,9 @@ copy_key = "Ctrl-Insert"
 			}
 			palette, _ := theme.Lookup(themeID)
 			got, want := st.chrome(), chromeForPalette(palette)
-			if got.statusBar != want.statusBar || got.activeBorder != want.activeBorder || got.copyStatus != want.copyStatus {
+			if got.statusBar != want.statusBar || got.activeBorder != want.activeBorder || got.modeStatus != want.modeStatus {
 				t.Errorf("loaded theme colors = %+v / %d / %+v, want %+v / %d / %+v",
-					got.statusBar, got.activeBorder, got.copyStatus, want.statusBar, want.activeBorder, want.copyStatus)
+					got.statusBar, got.activeBorder, got.modeStatus, want.statusBar, want.activeBorder, want.modeStatus)
 			}
 			if err := writeConfig(path, &st); err != nil {
 				t.Fatal(err)

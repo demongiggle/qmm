@@ -384,6 +384,14 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	showClock := opts.showClock()
 	activeColor := c.chrome.activeBorder
 	bar := c.chrome.statusBar
+	modalOpen := c.configWarningOpen || c.confirmOpen || c.menu != menuNone
+	mv := c.paneMove
+	if modalOpen || c.displayPanesOpen {
+		mv = nil
+	}
+	if mv != nil || (c.displayPanesOpen && !modalOpen) {
+		bar = c.chrome.modeStatus
+	}
 	for x := 0; x < cols; x++ {
 		setCell(x, sbY, ' ', bar.fg, bar.bg, 0)
 	}
@@ -404,10 +412,6 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 		if col < cols-reserve {
 			col++ // separator gap before window tabs
 		}
-	}
-	mv := c.paneMove
-	if mv != nil && (c.configWarningOpen || c.confirmOpen || c.menu != menuNone || c.displayPanesOpen) {
-		mv = nil
 	}
 	mvHasTarget := mv != nil && mv.hasTarget
 	for _, idx := range s.sortedWindowIndices() {
@@ -452,7 +456,7 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 		}
 	}
 	if mv != nil {
-		drawMovePaneStatusHint(frame, setCell, cols, rows, mv, s, showClock, c.chrome.paneNumber)
+		drawMovePaneStatusHint(frame, setCell, cols, rows, mv, s, showClock, bar)
 	}
 	if c.windowDrag != nil && c.menu == menuNone && !c.confirmOpen && !c.configWarningOpen && !c.displayPanesOpen {
 		if marker, ok := windowDragMarkerX(c.windowDrag.slot, frame.Tabs, cols, reserve); ok {

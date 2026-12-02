@@ -263,11 +263,11 @@ text. Truecolor RGB output is left untouched. The default theme preserves the
 classic qmm colors and does not change pane output. Themes are saved as
 `theme` under `[appearance]` in `config.toml`.
 
-The selected theme sets the status bar and copy status line colors and uses its
-accent for the active pane border and active window tab. Existing config files
-can still be loaded with `status_bar_color`, `active_pane_border`, and
-`status_line_color` entries. qmm ignores those entries and drops them when it
-next saves settings.
+The selected theme sets the status bar colors and uses its accent for the
+active pane border and active window tab. Copy mode, pane movement, and pane
+numbering use a distinct status bar background from the same theme. qmm ignores
+legacy `status_bar_color`, `active_pane_border`, and `status_line_color` entries
+and drops them when it next saves settings.
 
 The default caret is a steady block. Turn **Cursor blink** on for the 500 ms
 blink cycle. **Cursor shape** uses the host terminal's native DECSCUSR caret — steady block, underline, or bar — so the

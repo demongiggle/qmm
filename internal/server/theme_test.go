@@ -41,8 +41,8 @@ func TestDefaultChromeMatchesLegacyColors(t *testing.T) {
 	if c.border != colBorder || c.activeBorder != 46 || c.activeFG != colBarActiveFG {
 		t.Fatalf("default border chrome = %+v", c)
 	}
-	if c.statusBar != (statusBarStyle{bg: 236, fg: 248, accent: 46}) || c.copyStatus != (statusBarStyle{bg: 24, fg: 250, accent: 195}) {
-		t.Fatalf("default bars = %+v / %+v", c.statusBar, c.copyStatus)
+	if c.statusBar != (statusBarStyle{bg: 236, fg: 248, accent: 46}) || c.modeStatus != (statusBarStyle{bg: 24, fg: 250, accent: 195}) {
+		t.Fatalf("default bars = %+v / %+v", c.statusBar, c.modeStatus)
 	}
 	if c.help.backdrop != colHelpBackdrop || c.help.panelBG != colHelpPanelBG ||
 		c.help.border != colHelpBorder || c.help.keyFG != colHelpKeyFG {
@@ -74,7 +74,7 @@ func TestThemeChromeDerivation(t *testing.T) {
 	if got, want := c.activeBorder, protocolRGB(theme.Color(p.Accent)); got != want {
 		t.Fatalf("active border = %#x, want %#x", got, want)
 	}
-	if c.statusBar.bg == c.copyStatus.bg {
+	if c.statusBar.bg == c.modeStatus.bg {
 		t.Fatal("session and copy bars share a theme surface")
 	}
 	if c.help.backdrop == c.help.panelBG {
@@ -183,16 +183,53 @@ func TestThemeAppliesToOverlaysAndCopyMode(t *testing.T) {
 	if cur.BG != ch.copyCursorBG || cur.FG != ch.copyCursorFG {
 		t.Errorf("copy cursor = %#x/%#x, want %#x/%#x", cur.FG, cur.BG, ch.copyCursorFG, ch.copyCursorBG)
 	}
-	if bar := cellAt(*c.frame, 1, 23); bar.FG != ch.copyStatus.accent || bar.BG != ch.copyStatus.bg {
-		t.Errorf("copy status colors = %#x/%#x, want %#x/%#x", bar.FG, bar.BG, ch.copyStatus.accent, ch.copyStatus.bg)
+	if bar := cellAt(*c.frame, 1, 23); bar.FG != ch.modeStatus.accent || bar.BG != ch.modeStatus.bg {
+		t.Errorf("copy status colors = %#x/%#x, want %#x/%#x", bar.FG, bar.BG, ch.modeStatus.accent, ch.modeStatus.bg)
+	}
+}
+
+func TestModeStatusBarUsesSelectedTheme(t *testing.T) {
+	const cols, rows = 80, 24
+	for _, themeID := range []string{"default", "dracula", "solarized-light"} {
+		t.Run(themeID, func(t *testing.T) {
+			s, c := newMovePaneTestServer(cols, rows)
+			setTheme(t, s.sess.opts(), themeID)
+			ch := s.sess.opts().chrome()
+			checkBar := func(t *testing.T, want statusBarStyle) {
+				t.Helper()
+				if cell := cellAt(*c.frame, cols-1, rows-1); cell.FG != want.fg || cell.BG != want.bg {
+					t.Fatalf("right edge of status bar = %#x/%#x, want %#x/%#x", cell.FG, cell.BG, want.fg, want.bg)
+				}
+				if cell := cellAt(*c.frame, 0, rows-1); cell.BG != want.bg {
+					t.Fatalf("left edge of status bar = %#x, want %#x", cell.BG, want.bg)
+				}
+			}
+
+			s.broadcast()
+			checkBar(t, ch.statusBar)
+			for _, mode := range []struct {
+				name, key string
+			}{
+				{"copy", "["},
+				{"move pane", "m"},
+				{"pane numbers", "q"},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					fireBinding(s, c, mode.key)
+					checkBar(t, ch.modeStatus)
+					s.handleInput(c, []byte{0x1b})
+					checkBar(t, ch.statusBar)
+				})
+			}
+		})
 	}
 }
 
 func TestEveryThemeChromeIsDistinctAndReadable(t *testing.T) {
 	for _, p := range theme.All()[1:] {
 		c := chromeForPalette(p)
-		if c.statusBar.bg == c.copyStatus.bg {
-			t.Errorf("%s session/copy bars share BG %#x", p.ID, c.statusBar.bg)
+		if c.statusBar.bg == c.modeStatus.bg {
+			t.Errorf("%s normal and mode bars share BG %#x", p.ID, c.statusBar.bg)
 		}
 		if c.help.backdrop == c.help.panelBG {
 			t.Errorf("%s help backdrop/panel share BG %#x", p.ID, c.help.panelBG)
@@ -200,8 +237,8 @@ func TestEveryThemeChromeIsDistinctAndReadable(t *testing.T) {
 		if contrastRatio(c.statusBar.fg, c.statusBar.bg) < 3.0 {
 			t.Errorf("%s status bar contrast too low", p.ID)
 		}
-		if contrastRatio(c.copyStatus.fg, c.copyStatus.bg) < 3.0 {
-			t.Errorf("%s copy bar contrast too low", p.ID)
+		if contrastRatio(c.modeStatus.fg, c.modeStatus.bg) < 3.0 || contrastRatio(c.modeStatus.accent, c.modeStatus.bg) < 3.0 {
+			t.Errorf("%s mode bar contrast too low", p.ID)
 		}
 		if contrastRatio(c.help.fg, c.help.panelBG) < 3.0 {
 			t.Errorf("%s help text contrast too low", p.ID)

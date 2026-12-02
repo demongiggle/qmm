@@ -22,7 +22,6 @@ type paneNumberColors struct {
 	activeBG, activeBorder int32
 	activeFG               int32
 	shadowBG               int32
-	hintFG, hintBG         int32
 }
 
 // statusBarStyle colors a status line and its label.
@@ -47,7 +46,7 @@ type chrome struct {
 	tooSmall     int32
 
 	statusBar  statusBarStyle
-	copyStatus statusBarStyle
+	modeStatus statusBarStyle
 
 	help         helpColors
 	paneNumber   paneNumberColors
@@ -68,7 +67,7 @@ func defaultChrome() chrome {
 		activeFG:     colBarActiveFG,
 		tooSmall:     colTooSmall,
 		statusBar:    statusBarStyle{bg: colBarBG, fg: colBarFG, accent: colActiveBorder},
-		copyStatus:   statusBarStyle{bg: 24, fg: 250, accent: 195},
+		modeStatus:   statusBarStyle{bg: 24, fg: 250, accent: 195},
 		help: helpColors{
 			backdrop: colHelpBackdrop,
 			panelBG:  colHelpPanelBG,
@@ -91,8 +90,6 @@ func defaultChrome() chrome {
 			activeBorder: colPaneNumberActiveBord,
 			activeFG:     colPaneNumberActiveFG,
 			shadowBG:     colPaneNumberShadowBG,
-			hintFG:       colPaneNumberHintFG,
-			hintBG:       colPaneNumberHintBG,
 		},
 		settingsFG:   colSettingsSelectedFG,
 		settingsBG:   colSettingsSelectedBG,
@@ -119,7 +116,10 @@ func chromeForPalette(p theme.Palette) chrome {
 	backdrop := theme.Mix(bg, text, 0.18)
 	border := theme.Mix(bg, text, 0.45)
 	statusBG := theme.Mix(bg, text, 0.10)
-	copyBG := theme.Mix(bg, status, 0.22)
+	modeBG := theme.Mix(bg, status, 0.40)
+	if contrastRatio(text, modeBG) < 3.0 {
+		modeBG = theme.Mix(bg, status, 0.22)
+	}
 	activeFG := readable(bg, accent, text)
 
 	help := helpColors{
@@ -150,10 +150,10 @@ func chromeForPalette(p theme.Palette) chrome {
 			fg:     protocolRGB(readable(muted, statusBG, text)),
 			accent: protocolRGB(readable(accent, statusBG, text)),
 		},
-		copyStatus: statusBarStyle{
-			bg:     protocolRGB(copyBG),
-			fg:     protocolRGB(readable(text, copyBG, text)),
-			accent: protocolRGB(readable(success, copyBG, text)),
+		modeStatus: statusBarStyle{
+			bg:     protocolRGB(modeBG),
+			fg:     protocolRGB(text),
+			accent: protocolRGB(readable(success, modeBG, text)),
 		},
 		help: helpColors{
 			backdrop: protocolRGB(backdrop),
@@ -177,8 +177,6 @@ func chromeForPalette(p theme.Palette) chrome {
 			activeBorder: protocolRGB(readable(accent, panel, text)),
 			activeFG:     protocolRGB(readable(accent, panel, text)),
 			shadowBG:     protocolRGB(theme.Mix(bg, 0x000000, 0.45)),
-			hintFG:       protocolRGB(readable(bg, accent, text)),
-			hintBG:       protocolRGB(accent),
 		},
 		settingsFG:   protocolRGB(readable(text, settingsBG, text)),
 		settingsBG:   protocolRGB(settingsBG),
