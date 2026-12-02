@@ -74,3 +74,21 @@ func TestFreezeHintFitsNarrowWindow(t *testing.T) {
 		t.Fatalf("frozen status at minimum width:\n%s", got)
 	}
 }
+
+func TestFreezeCancelsPeerSwapBeforeRelease(t *testing.T) {
+	s, c := newMovePaneTestServer(80, 24)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+	w := s.activeWindow()
+	before := w.tree.Compute(s.contentRect())[1]
+	preview := protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: protocol.MoveTargetPane, TargetPane: 2}
+	s.handleClientMessage(clientMsg{peer, preview})
+	if peer.paneMove == nil || !peer.paneMove.hasTarget {
+		t.Fatal("missing swap preview")
+	}
+	fireBinding(s, c, "f")
+	s.handleClientMessage(clientMsg{peer, protocol.ActionMovePaneCommit(preview)})
+	if peer.paneMove != nil || w.tree.Compute(s.contentRect())[1] != before {
+		t.Fatal("peer release changed frozen window")
+	}
+}

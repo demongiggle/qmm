@@ -232,7 +232,11 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			setCell(x, y, ch, color, c.chrome.background, 0)
 		}
 		if haveActive {
-			drawMovePaneBanner(setCell, activeRect, movePaneTargetLabel(s, c.paneMove.targetWindow), c.chrome.activeFG, activeColor)
+			label := "Swap panes"
+			if c.paneMove.targetWindow != protocol.MoveTargetPane {
+				label = "Move → " + movePaneTargetLabel(s, c.paneMove.targetWindow)
+			}
+			drawMovePaneBanner(setCell, activeRect, label, c.chrome.activeFG, activeColor)
 		}
 	} else if w != nil {
 		geometry := v.frameGeometry(w, area)
