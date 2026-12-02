@@ -22,7 +22,6 @@ type settingID string
 const (
 	settingTheme           settingID = "theme"
 	settingStatusClock     settingID = "status_clock"
-	settingBorderColor     settingID = "border_color"
 	settingCursorShape     settingID = "cursor_shape"
 	settingCursorBlink     settingID = "cursor_blink"
 	settingPaneNumberTime  settingID = "pane_number_time"
@@ -30,59 +29,11 @@ const (
 	settingResizeStep      settingID = "resize_step"
 	settingAutoNameWindows settingID = "auto_name_windows"
 	settingConfirmShutdown settingID = "confirm_shutdown"
-	settingStatusBarColor  settingID = "status_bar_color"
-	settingCopyStatusColor settingID = "copy_status_color"
 	settingCopyKey         settingID = "copy_key"
 )
 
-// statusBarStyle is one status-bar palette: a dark line background with light
-// text, plus an accent used by the copy-mode label.
-type statusBarStyle struct {
-	bg     int32 // line background
-	fg     int32 // inactive text, clock, hint
-	accent int32 // copy-mode label
-}
-
 var (
 	onOffValues = []string{"On", "Off"}
-
-	// accentColorNames and accentColorCodes color everything that marks the
-	// active pane: the border around it and its tab in the session status bar.
-	// Every entry is a bright shade so the dark bold tab label stays readable
-	// when the accent becomes a background. The first four names are the
-	// palette's original choices, and configs saved by older builds may still
-	// refer to them. Some names also appear in the status-bar palette below,
-	// but there they are dark backgrounds: the settings page previews the chip
-	// so a name is never the only cue.
-	accentColorNames = []string{
-		"Green", "Cyan", "Yellow", "Magenta", "Blue", "Lime",
-		"Amber", "Orange", "Red", "Pink", "Purple", "White",
-	}
-	accentColorCodes = []int32{46, 39, 226, 201, 33, 118, 214, 208, 196, 213, 141, 231}
-
-	// statusBarNames and statusBarColors are shared by the session status bar
-	// and the copy-mode status line, so both can be tuned from one palette.
-	// Every entry is dark with light text; Slate reproduces the classic grey
-	// bar, and Blue is the copy default so the two bars differ out of the box.
-	// Names shared with the accent palette above are darker shades here, since
-	// these colors are backgrounds rather than highlights.
-	statusBarNames = []string{
-		"Slate", "Blue", "Navy", "Teal", "Green", "Olive",
-		"Amber", "Orange", "Red", "Purple", "Magenta",
-	}
-	statusBarColors = []statusBarStyle{
-		{bg: colBarBG, fg: colBarFG, accent: 46}, // Slate
-		{bg: 24, fg: 250, accent: 195},           // Blue
-		{bg: 17, fg: 252, accent: 81},            // Navy
-		{bg: 30, fg: 252, accent: 159},           // Teal
-		{bg: 22, fg: 252, accent: 157},           // Green
-		{bg: 58, fg: 252, accent: 191},           // Olive
-		{bg: 94, fg: 252, accent: 228},           // Amber
-		{bg: 130, fg: 252, accent: 215},          // Orange
-		{bg: 52, fg: 252, accent: 210},           // Red
-		{bg: 54, fg: 252, accent: 219},           // Purple
-		{bg: 88, fg: 252, accent: 213},           // Magenta
-	}
 
 	cursorShapeNames = []string{"Block", "Underline", "Bar"}
 	cursorShapeCodes = []uint8{
@@ -105,9 +56,6 @@ var (
 
 	themeIDs    = theme.IDs()
 	themeLabels = theme.Labels()
-
-	statusBarNamesWithTheme   = append([]string{"Theme"}, statusBarNames...)
-	accentColorNamesWithTheme = append([]string{"Theme"}, accentColorNames...)
 )
 
 // settingDef is one adjustable row in the settings page. Default is an index
@@ -136,8 +84,6 @@ var settingsSections = []settingsSection{
 		Options: []settingDef{
 			{ID: settingTheme, TOMLKey: "theme", Label: "Theme", Values: themeIDs, Labels: themeLabels, Default: 0},
 			{ID: settingStatusClock, TOMLKey: "status_bar_clock", Label: "Status bar clock", Values: onOffValues, Default: 0},
-			{ID: settingStatusBarColor, TOMLKey: "status_bar_color", Label: "Status bar color", Values: statusBarNamesWithTheme, Default: 0},
-			{ID: settingBorderColor, TOMLKey: "active_pane_border", Label: "Active pane border", Values: accentColorNamesWithTheme, Default: 0},
 			{ID: settingCursorShape, TOMLKey: "cursor_shape", Label: "Cursor shape", Values: cursorShapeNames, Default: 0},
 			{ID: settingCursorBlink, TOMLKey: "cursor_blink", Label: "Cursor blink", Values: onOffValues, Default: 1},
 		},
@@ -169,7 +115,6 @@ var settingsSections = []settingsSection{
 		TOMLTable: "copy",
 		Title:     "Copy mode",
 		Options: []settingDef{
-			{ID: settingCopyStatusColor, TOMLKey: "status_line_color", Label: "Status line color", Values: statusBarNamesWithTheme, Default: 0},
 			{ID: settingCopyKey, TOMLKey: "copy_key", Label: "Copy selection key", Values: copyKeyNames, Default: 0},
 		},
 	},
@@ -321,48 +266,9 @@ func (st *settingsState) themePalette() theme.Palette {
 	return p
 }
 
-// paletteOverride returns the explicit palette index for a color setting.
-// Index 0 is the Theme (inherit) choice, and returns ok=false.
-func (st *settingsState) paletteOverride(id settingID) (int, bool) {
-	def, ok := settingByID(id)
-	if !ok {
-		return 0, false
-	}
-	idx := st.index(def)
-	if idx <= 0 || idx > 256 {
-		return 0, false
-	}
-	return idx - 1, true
-}
-
-// chrome resolves the active theme and applies explicit per-color overrides.
-// The result is cached by the compositor for one frame.
+// chrome resolves the theme colors for one frame.
 func (st *settingsState) chrome() chrome {
-	c := chromeForPalette(st.themePalette())
-	if idx, ok := st.paletteOverride(settingStatusBarColor); ok {
-		if idx < len(statusBarColors) {
-			c.statusBar = statusBarColors[idx]
-		}
-	}
-	if idx, ok := st.paletteOverride(settingCopyStatusColor); ok {
-		if idx < len(statusBarColors) {
-			c.copyStatus = statusBarColors[idx]
-		}
-	}
-	if idx, ok := st.paletteOverride(settingBorderColor); ok {
-		if idx < len(accentColorCodes) {
-			c.activeBorder = accentColorCodes[idx]
-			c.activeFG = colBarActiveFG
-		}
-	}
-	return c
-}
-
-// borderColor is the accent that marks the active pane: its border, and its
-// tab in the session status bar. Theme supplies the default; an explicit
-// accent palette entry overrides it.
-func (st *settingsState) borderColor() int32 {
-	return st.chrome().activeBorder
+	return chromeForPalette(st.themePalette())
 }
 
 func (st *settingsState) cursorShape() uint8 {
@@ -420,58 +326,6 @@ func (st *settingsState) autoNameWindows() bool {
 
 func (st *settingsState) confirmShutdown() bool {
 	return st.boolSetting(settingConfirmShutdown, true)
-}
-
-// statusBarStyle colors the session status bar (tabs and clock).
-func (st *settingsState) statusBarStyle() statusBarStyle {
-	return st.chrome().statusBar
-}
-
-// copyStatusStyle colors the copy-mode status line that covers the session bar.
-func (st *settingsState) copyStatusStyle() statusBarStyle {
-	return st.chrome().copyStatus
-}
-
-// previewStyle returns the colors that preview one setting value on its
-// settings row. ok is false for options that do not pick a color.
-func (st *settingsState) previewStyle(def settingDef, idx int) (fg, bg int32, ok bool) {
-	switch def.ID {
-	case settingTheme:
-		if idx < 0 || idx >= len(themeIDs) {
-			return 0, 0, false
-		}
-		p, ok := theme.Lookup(themeIDs[idx])
-		if !ok {
-			return 0, 0, false
-		}
-		style := chromeForPalette(p).statusBar
-		return style.fg, style.bg, true
-	case settingStatusBarColor, settingCopyStatusColor:
-		if idx == 0 {
-			c := st.chrome()
-			style := c.statusBar
-			if def.ID == settingCopyStatusColor {
-				style = c.copyStatus
-			}
-			return style.fg, style.bg, true
-		}
-		if idx < 1 || idx > len(statusBarColors) {
-			return 0, 0, false
-		}
-		style := statusBarColors[idx-1]
-		return style.fg, style.bg, true
-	case settingBorderColor:
-		if idx == 0 {
-			c := st.chrome()
-			return c.activeFG, c.activeBorder, true
-		}
-		if idx < 1 || idx > len(accentColorCodes) {
-			return 0, 0, false
-		}
-		return colBarActiveFG, accentColorCodes[idx-1], true
-	default:
-		return 0, 0, false
-	}
 }
 
 func settingsOptionCount() int {
@@ -770,12 +624,9 @@ func (c *compositor) drawSettingsLine(setCell helpSetCell, x, y, width int, line
 	putHelpText(setCell, x+1, y, labelWidth, fitHelpText(prefix+line.def.Label, labelWidth), fg, bg, style)
 
 	valueX := x + width - valueWidth - 1
-	// Color options paint the value chip with the palette they select, so the
-	// row previews the bar or accent before it is applied. Other options
-	// highlight their chip while selected.
 	vfg, vbg := c.chrome.help.keyFG, c.chrome.help.keyBG
-	if pfg, pbg, ok := opts.previewStyle(line.def, opts.index(line.def)); ok {
-		vfg, vbg = pfg, pbg
+	if line.def.ID == settingTheme {
+		vfg, vbg = c.chrome.statusBar.fg, c.chrome.statusBar.bg
 	} else if selected {
 		vfg, vbg = c.chrome.activeFG, c.chrome.activeBorder
 	}

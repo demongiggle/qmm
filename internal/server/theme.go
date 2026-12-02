@@ -25,6 +25,13 @@ type paneNumberColors struct {
 	hintFG, hintBG         int32
 }
 
+// statusBarStyle colors a status line and its label.
+type statusBarStyle struct {
+	bg     int32
+	fg     int32
+	accent int32
+}
+
 // chrome holds every color used outside pane output. The default chrome
 // reproduces qmm's original constants; a named theme derives the same fields
 // from its qcode palette.
@@ -57,11 +64,11 @@ func defaultChrome() chrome {
 		background:   colDefault,
 		text:         colDefault,
 		border:       colBorder,
-		activeBorder: accentColorCodes[0],
+		activeBorder: colActiveBorder,
 		activeFG:     colBarActiveFG,
 		tooSmall:     colTooSmall,
-		statusBar:    statusBarColors[0],
-		copyStatus:   statusBarColors[1],
+		statusBar:    statusBarStyle{bg: colBarBG, fg: colBarFG, accent: colActiveBorder},
+		copyStatus:   statusBarStyle{bg: 24, fg: 250, accent: 195},
 		help: helpColors{
 			backdrop: colHelpBackdrop,
 			panelBG:  colHelpPanelBG,

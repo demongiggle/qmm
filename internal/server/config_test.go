@@ -10,6 +10,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/theme"
 )
 
 func TestConfigFilePathOverrideAndXDG(t *testing.T) {
@@ -47,9 +48,9 @@ func TestLoadConfigCreatesDefaultsAndRoundTrips(t *testing.T) {
 		t.Fatalf("read default config: %v", err)
 	}
 	for _, key := range []string{
-		"theme", "status_bar_clock", "status_bar_color", "active_pane_border", "cursor_shape", "cursor_blink",
+		"theme", "status_bar_clock", "cursor_shape", "cursor_blink",
 		"pane_number_timeout", "double_click_zoom", "keyboard_resize_step",
-		"automatic_window_names", "confirm_shutdown", "status_line_color", "copy_key",
+		"automatic_window_names", "confirm_shutdown", "copy_key",
 	} {
 		if !strings.Contains(string(raw), key) {
 			t.Errorf("default config missing key %q:\n%s", key, raw)
@@ -58,10 +59,7 @@ func TestLoadConfigCreatesDefaultsAndRoundTrips(t *testing.T) {
 
 	st.setByID(settingCursorShape, 2)
 	st.setByID(settingCursorBlink, 0)
-	st.setByID(settingBorderColor, accentSettingIndex(t, "Pink"))
-	st.setByID(settingCopyKey, 1)                                      // Ctrl-Shift-X, away from the Ctrl-Y default
-	st.setByID(settingCopyStatusColor, statusSettingIndex(t, "Green")) // away from the Blue default
-	st.setByID(settingStatusBarColor, statusSettingIndex(t, "Navy"))
+	st.setByID(settingCopyKey, 1) // Ctrl-Shift-X
 	if err := writeConfig(path, &st); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
@@ -75,27 +73,17 @@ func TestLoadConfigCreatesDefaultsAndRoundTrips(t *testing.T) {
 	if loaded.cursorShape() != protocol.CursorShapeBar || !loaded.cursorBlink() {
 		t.Fatalf("loaded cursor = shape:%d blink:%v, want blinking bar", loaded.cursorShape(), loaded.cursorBlink())
 	}
-	if got, want := loaded.borderColor(), accentColorCodes[accentColorIndex(t, "Pink")]; got != want {
-		t.Fatalf("loaded border color = %d, want the Pink accent %d", got, want)
-	}
-	if got, want := loaded.copyStatusStyle(), statusBarColors[statusColorIndex(t, "Green")]; got != want {
-		t.Fatalf("loaded copy status style = %+v, want %+v", got, want)
-	}
-	if got, want := loaded.statusBarStyle(), statusBarColors[statusColorIndex(t, "Navy")]; got != want {
-		t.Fatalf("loaded status bar style = %+v, want %+v", got, want)
-	}
 }
 
-// The fixture is a config written in the original format. Keep its wire names
+// The fixture is a config written in the supported format. Keep its wire names
 // independent of the catalog so changing both reader and writer cannot mask a rename.
 func TestSettingsConfigFixture(t *testing.T) {
 	fixture := filepath.Join("testdata", "settings.toml")
 	want := map[settingID]string{
-		settingTheme: "dracula", settingStatusClock: "Off", settingStatusBarColor: "Teal",
-		settingBorderColor: "Pink", settingCursorShape: "Bar", settingCursorBlink: "On",
+		settingTheme: "dracula", settingStatusClock: "Off", settingCursorShape: "Bar", settingCursorBlink: "On",
 		settingPaneNumberTime: "5s", settingDoubleClickZoom: "Off", settingResizeStep: "4 cells",
 		settingAutoNameWindows: "Off", settingConfirmShutdown: "Off",
-		settingCopyStatusColor: "Navy", settingCopyKey: "Ctrl-Insert",
+		settingCopyKey: "Ctrl-Insert",
 	}
 	// loadConfig can recover a broken file in place, so load a temporary copy.
 	raw, err := os.ReadFile(fixture)
@@ -136,6 +124,58 @@ func TestSettingsConfigFixture(t *testing.T) {
 	}
 	if !bytes.Equal(saved, raw) {
 		t.Errorf("saved config differs from the established format:\n%s", saved)
+	}
+}
+
+func TestConfigIgnoresAndDropsLegacyColorOverrides(t *testing.T) {
+	for _, themeID := range []string{"default", "dracula"} {
+		t.Run(themeID, func(t *testing.T) {
+			themeLine := ""
+			if themeID == "dracula" {
+				themeLine = "theme = \"dracula\"\n"
+			}
+			body := "[appearance]\n" + themeLine + `status_bar_color = "Navy"
+active_pane_border = "Pink"
+cursor_shape = "Bar"
+
+[copy]
+status_line_color = "Olive"
+copy_key = "Ctrl-Insert"
+`
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			st, warning := loadConfig(path)
+			if warning != nil {
+				t.Fatalf("load config: %+v", warning)
+			}
+			palette, _ := theme.Lookup(themeID)
+			got, want := st.chrome(), chromeForPalette(palette)
+			if got.statusBar != want.statusBar || got.activeBorder != want.activeBorder || got.copyStatus != want.copyStatus {
+				t.Errorf("loaded theme colors = %+v / %d / %+v, want %+v / %d / %+v",
+					got.statusBar, got.activeBorder, got.copyStatus, want.statusBar, want.activeBorder, want.copyStatus)
+			}
+			if err := writeConfig(path, &st); err != nil {
+				t.Fatal(err)
+			}
+			var saved map[string]map[string]string
+			if _, err := toml.DecodeFile(path, &saved); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"status_bar_color", "active_pane_border"} {
+				if _, ok := saved["appearance"][key]; ok {
+					t.Errorf("saved config still contains %s", key)
+				}
+			}
+			if _, ok := saved["copy"]["status_line_color"]; ok {
+				t.Error("saved config still contains status_line_color")
+			}
+			if saved["appearance"]["theme"] != themeID || saved["appearance"]["cursor_shape"] != "Bar" ||
+				saved["copy"]["copy_key"] != "Ctrl-Insert" {
+				t.Errorf("saved config lost supported settings: %+v", saved)
+			}
+		})
 	}
 }
 
