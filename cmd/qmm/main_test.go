@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func TestNestedAttachError(t *testing.T) {
 }
 
 func TestStartAndAttachRefusesNestedBeforeSpawning(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_SOCKET_DIR", dir)
 	t.Setenv("QMM_SESSION", "dev")
 	t.Setenv("QMM_ALLOW_NESTED", "")
@@ -129,6 +130,9 @@ func TestStartAndAttachRefusesNestedBeforeSpawning(t *testing.T) {
 
 func TestRunListEmptyDir(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	var out strings.Builder
 	if err := runList(nil, dir, &out); err != nil {
 		t.Fatalf("runList: %v", err)

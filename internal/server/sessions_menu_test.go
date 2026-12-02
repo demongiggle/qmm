@@ -59,7 +59,7 @@ func TestSessionsMenuRenderAndInlineNaming(t *testing.T) {
 
 func TestMultiSessionDiscoveryAndSwitchIntegration(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", filepath.Join(dir, "config.toml"))
 
 	errA := make(chan error, 1)

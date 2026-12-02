@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +55,9 @@ func TestNextName(t *testing.T) {
 
 func TestListDiscoversLiveAndSkipsStale(t *testing.T) {
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create a non-socket file and a stale socket file.
 	if err := os.WriteFile(filepath.Join(dir, "default.lock"), nil, 0o600); err != nil {
@@ -151,6 +155,9 @@ func TestListEmptyOrMissingDir(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("List(missing) = %+v, want empty", got)
 	}
+	if _, err := os.Lstat(missing); !os.IsNotExist(err) {
+		t.Fatalf("directory after List(missing): got %v, want not found", err)
+	}
 	// Ensure QueryInfo returns promptly on missing socket.
 	start := time.Now()
 	if _, err := QueryInfo(filepath.Join(missing, "default"), 50*time.Millisecond); err == nil {
@@ -158,5 +165,56 @@ func TestListEmptyOrMissingDir(t *testing.T) {
 	}
 	if time.Since(start) > time.Second {
 		t.Fatalf("QueryInfo took too long: %v", time.Since(start))
+	}
+}
+
+func TestSocketDirPermissions(t *testing.T) {
+	t.Setenv("QMM_SOCKET_DIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	sock, err := SocketPath("", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(sock)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != 0o700 {
+		t.Fatalf("created socket directory mode %04o, want 0700", mode)
+	}
+	if err := validateSocketDir(dir, os.Geteuid()+1); err == nil || !strings.Contains(err.Error(), "owned by uid") {
+		t.Fatalf("wrong owner: got %v, want ownership error", err)
+	}
+	for _, mode := range []os.FileMode{0o710, 0o701} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SocketPath("", ""); err == nil {
+			t.Errorf("SocketPath accepted mode %04o", mode)
+		}
+		if _, err := List(""); err == nil {
+			t.Errorf("List accepted mode %04o", mode)
+		}
+	}
+}
+
+func TestSocketDirRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, link + "/"} {
+		if _, err := SocketPath(path, "work"); err == nil {
+			t.Errorf("SocketPath accepted symlink %q", path)
+		}
+		if _, err := List(path); err == nil {
+			t.Errorf("List accepted symlink %q", path)
+		}
 	}
 }
