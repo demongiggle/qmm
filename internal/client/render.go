@@ -26,11 +26,14 @@ type paneClick struct {
 	at     time.Time
 }
 
+type dropTarget struct{ window, pane int }
+
 type paneMoveGesture struct {
 	paneID           int
 	anchorX, anchorY int
 	previewing       bool
-	target           int
+	target           dropTarget
+	panes            []protocol.PaneRect // Original hit zones remain stable throughout the live preview.
 }
 
 // attach holds the interactive state of an attached client.
@@ -545,7 +548,7 @@ func (a *attach) handlePaneMoveMouse(x, y int, buttons tcell.ButtonMask) {
 			a.clearClicks()
 			if !a.outsideFrame(x, y) && y != a.statusRow() {
 				if pane, ok := a.paneAt(x, y); ok {
-					a.paneMove = &paneMoveGesture{paneID: pane.ID, anchorX: x, anchorY: y}
+					a.paneMove = &paneMoveGesture{panes: a.frame.Panes, paneID: pane.ID, anchorX: x, anchorY: y}
 				}
 			}
 			return
@@ -557,16 +560,16 @@ func (a *attach) handlePaneMoveMouse(x, y int, buttons tcell.ButtonMask) {
 		target := a.paneMoveTarget(x, y)
 		if !move.previewing || target != move.target {
 			move.previewing, move.target = true, target
-			debugLog("move pane preview pane=%d target=%d", move.paneID, target)
-			_ = a.codec.Send(protocol.ActionMovePanePreview{PaneID: move.paneID, TargetWindow: target})
+			debugLog("move pane preview pane=%d target=%v", move.paneID, target)
+			_ = a.codec.Send(protocol.ActionMovePanePreview{PaneID: move.paneID, TargetWindow: target.window, TargetPane: target.pane})
 		}
 	case tcell.ButtonNone:
 		a.secondaryDown = false
 		if move := a.paneMove; move != nil && move.previewing {
-			if target := a.paneMoveTarget(x, y); target != protocol.MoveTargetNone {
+			if target := a.paneMoveTarget(x, y); target.window != protocol.MoveTargetNone {
 				a.paneMove = nil
-				debugLog("move pane commit pane=%d target=%d", move.paneID, target)
-				_ = a.codec.Send(protocol.ActionMovePaneCommit{PaneID: move.paneID, TargetWindow: target})
+				debugLog("move pane commit pane=%d target=%v", move.paneID, target)
+				_ = a.codec.Send(protocol.ActionMovePaneCommit{PaneID: move.paneID, TargetWindow: target.window, TargetPane: target.pane})
 				return
 			}
 		}
@@ -590,15 +593,21 @@ func (a *attach) outsideFrame(x, y int) bool {
 	return x < 0 || y < 0 || (a.frameCols > 0 && x >= a.frameCols) || (a.frameRows > 0 && y >= a.frameRows)
 }
 
-func (a *attach) paneMoveTarget(x, y int) int {
+func (a *attach) paneMoveTarget(x, y int) dropTarget {
 	if y == a.statusRow() && !a.outsideFrame(x, y) {
 		for _, tab := range a.frame.Tabs {
 			if !tab.Active && x >= tab.Start && x < tab.End {
-				return tab.Index
+				return dropTarget{window: tab.Index}
+			}
+		}
+	} else if !a.outsideFrame(x, y) {
+		for _, p := range a.paneMove.panes {
+			if p.ID != a.paneMove.paneID && paneRectContains(p, x, y) {
+				return dropTarget{window: protocol.MoveTargetPane, pane: p.ID}
 			}
 		}
 	}
-	return protocol.MoveTargetNone
+	return dropTarget{window: protocol.MoveTargetNone}
 }
 
 func (a *attach) clearClicks() {

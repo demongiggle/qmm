@@ -190,3 +190,21 @@ func TestWheelInterruptsRightDragUntilRelease(t *testing.T) {
 	f.release(17, 23)
 	f.expectNoMessage(30 * time.Millisecond)
 }
+
+func TestRightDragSwapHitsOriginalPaneAfterPreview(t *testing.T) {
+	frame := multiTabFrame(80, 24)
+	f := newMouseFixture(t, 80, 24, frame)
+	f.rightDown(10, 5)
+	f.rightDown(50, 5)
+	if got := f.nextAction(); got != (protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: protocol.MoveTargetPane, TargetPane: 2}) {
+		t.Fatalf("preview = %#v", got)
+	}
+	swapped := multiTabFrame(80, 24)
+	swapped.Panes[0].ID, swapped.Panes[1].ID = 2, 1
+	f.attach.frame = swapped
+	f.rightDown(51, 5)
+	f.release(51, 5)
+	if got := f.nextAction(); got != (protocol.ActionMovePaneCommit{PaneID: 1, TargetWindow: protocol.MoveTargetPane, TargetPane: 2}) {
+		t.Fatalf("drop = %#v", got)
+	}
+}

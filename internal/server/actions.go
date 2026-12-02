@@ -117,9 +117,9 @@ func (s *Server) handleAction(c *clientConn, action any) {
 	case protocol.ActionSelectUpdate:
 		s.handleSelectUpdate(c, msg.X, msg.Y)
 	case protocol.ActionMovePanePreview:
-		s.handleMovePanePreview(c, msg.PaneID, msg.TargetWindow)
+		s.handleMovePanePreview(c, msg.PaneID, msg.TargetWindow, msg.TargetPane)
 	case protocol.ActionMovePaneCommit:
-		s.handleMovePaneCommit(c, msg.PaneID, msg.TargetWindow)
+		s.handleMovePaneCommit(c, msg.PaneID, msg.TargetWindow, msg.TargetPane)
 	case protocol.ActionMovePaneCancel:
 		s.handleMovePaneCancel(c)
 	case sessionListResult:

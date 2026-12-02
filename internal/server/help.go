@@ -79,7 +79,7 @@ var helpSections = []helpSection{
 			{"Double-click", "Zoom / restore"},
 			{"Tab drag", "Reorder windows / switch"},
 			{"Drag", "Divider resize / text select"},
-			{"Right-drag", "Move pane to tab"},
+			{"Right-drag", "Swap panes or move to tab"},
 		},
 	},
 }

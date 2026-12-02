@@ -386,3 +386,34 @@ func TestMovePaneEndToEndLivePTY(t *testing.T) {
 		t.Fatal("server did not shut down")
 	}
 }
+
+func TestSwapPreviewIsPrivateUntilDrop(t *testing.T) {
+	s, c := newMovePaneTestServer(80, 24)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+	w := s.activeWindow()
+	before := w.tree.Compute(s.contentRect())
+	preview := protocol.ActionMovePanePreview{PaneID: 2, TargetWindow: protocol.MoveTargetPane, TargetPane: 1}
+	drop := protocol.ActionMovePaneCommit{PaneID: 2, TargetWindow: protocol.MoveTargetPane, TargetPane: 1}
+	s.handleClientMessage(clientMsg{c, preview})
+	for _, client := range []*clientConn{c, peer} {
+		for _, p := range client.frame.Panes {
+			expected := before[p.ID]
+			if client == c {
+				expected = before[3-p.ID]
+			}
+			if p.X != expected.X || p.Y != expected.Y {
+				t.Fatalf("wrong preview rect %+v", p)
+			}
+		}
+	}
+	s.handleClientMessage(clientMsg{c, protocol.ActionMovePaneCancel{}})
+	if w.tree.Compute(s.contentRect())[2] != before[2] {
+		t.Fatal("cancel changed layout")
+	}
+	s.handleClientMessage(clientMsg{c, preview})
+	s.handleClientMessage(clientMsg{c, drop})
+	if w.tree.Compute(s.contentRect())[2] != before[1] || w.activePane != 2 {
+		t.Fatal("swap did not commit with focus")
+	}
+}

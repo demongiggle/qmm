@@ -419,7 +419,8 @@ centered zoom overlay, or double-click the floating pane to restore the
 layout. Click a window name in the status bar to switch windows, drag a
 border between panes to resize live, or drag a status-bar tab to reorder
 windows (only the dragging client sees the insertion marker, and the new order
-commits on release). Hold the right mouse button inside a pane and drag onto
+commits on release). Right-drag onto another pane in the same unzoomed window to preview a swap.
+Release there to exchange positions and focus the dragged pane. Hold the right mouse button inside a pane and drag onto
 another window's tab to preview the move. Release there to drop the pane or
 release anywhere else to cancel. Use `Ctrl-a` `m` if your terminal intercepts
 right-button input. Scrolling the wheel enters copy mode and moves through the

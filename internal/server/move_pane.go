@@ -22,6 +22,7 @@ type paneMoveState struct {
 	sourceWindow int
 	paneID       int
 	targetWindow int
+	targetPane   int
 	hasTarget    bool
 }
 
@@ -98,6 +99,14 @@ func (s *session) validMoveTarget(paneID, srcIdx, targetIdx int) bool {
 	}
 	dstWin := s.windows[targetIdx]
 	return dstWin != nil && dstWin.tree != nil && dstWin.tree.Len() > 0 && !dstWin.tree.Has(paneID)
+}
+
+func (s *session) validDrop(paneID, srcIdx, targetIdx, targetPane int) bool {
+	if targetIdx != protocol.MoveTargetPane {
+		return s.validMoveTarget(paneID, srcIdx, targetIdx)
+	}
+	w := s.windows[srcIdx]
+	return w != nil && !w.zoomed && w.tree != nil && paneID != targetPane && w.tree.Has(paneID) && w.tree.Has(targetPane)
 }
 
 func targetAnchorPane(w *window) (int, bool) {
@@ -366,7 +375,7 @@ func (s *Server) jumpMovePaneTarget(c *clientConn, idx int) {
 }
 
 // handleMovePanePreview updates the per-client mouse drag-to-tab preview.
-func (s *Server) handleMovePanePreview(c *clientConn, paneID, targetIdx int) {
+func (s *Server) handleMovePanePreview(c *clientConn, paneID, targetIdx, targetPane int) {
 	if s.sess == nil {
 		return
 	}
@@ -375,13 +384,13 @@ func (s *Server) handleMovePanePreview(c *clientConn, paneID, targetIdx int) {
 		s.handleMovePaneCancel(c)
 		return
 	}
-	hasTarget := s.sess.validMoveTarget(paneID, w.index, targetIdx)
+	hasTarget := s.sess.validDrop(paneID, w.index, targetIdx, targetPane)
 	if !hasTarget {
 		targetIdx = protocol.MoveTargetNone
 	}
 	if mv := c.paneMove; mv != nil && mv.mode == paneMoveMouse &&
 		mv.sourceWindow == w.index && mv.paneID == paneID &&
-		mv.targetWindow == targetIdx && mv.hasTarget == hasTarget {
+		mv.targetWindow == targetIdx && mv.targetPane == targetPane && mv.hasTarget == hasTarget {
 		return
 	}
 	c.paneMove = &paneMoveState{
@@ -389,13 +398,14 @@ func (s *Server) handleMovePanePreview(c *clientConn, paneID, targetIdx int) {
 		sourceWindow: w.index,
 		paneID:       paneID,
 		targetWindow: targetIdx,
+		targetPane:   targetPane,
 		hasTarget:    hasTarget,
 	}
 	c.forceFull = true
 	s.broadcast()
 }
 
-func (s *Server) handleMovePaneCommit(c *clientConn, paneID, targetIdx int) {
+func (s *Server) handleMovePaneCommit(c *clientConn, paneID, targetIdx, targetPane int) {
 	mv := c.paneMove
 	if mv == nil || mv.mode != paneMoveMouse || mv.paneID != paneID {
 		return
@@ -405,8 +415,15 @@ func (s *Server) handleMovePaneCommit(c *clientConn, paneID, targetIdx int) {
 		return
 	}
 	w := s.activeWindow()
-	if w == nil || w.index != mv.sourceWindow || !s.sess.validMoveTarget(paneID, w.index, targetIdx) ||
-		!s.commitPaneMove(paneID, targetIdx) {
+	if w == nil || w.index != mv.sourceWindow || !s.sess.validDrop(paneID, w.index, targetIdx, targetPane) {
+		s.handleMovePaneCancel(c)
+		return
+	}
+	if targetIdx == protocol.MoveTargetPane {
+		w.tree.Swap(paneID, targetPane)
+		w.activePane = paneID
+		s.finishPaneMove()
+	} else if !s.commitPaneMove(paneID, targetIdx) {
 		s.handleMovePaneCancel(c)
 	}
 }
@@ -444,6 +461,11 @@ func (s *Server) commitPaneMove(paneID, targetIdx int) bool {
 	if !s.sess.movePaneToWindow(paneID, targetIdx, s.contentRect()) {
 		return false
 	}
+	s.finishPaneMove()
+	return true
+}
+
+func (s *Server) finishPaneMove() {
 	for cli := range s.clients {
 		if cli.paneMove != nil {
 			cli.paneMove = nil
@@ -454,7 +476,6 @@ func (s *Server) commitPaneMove(paneID, targetIdx int) bool {
 	s.relayout()
 	s.needFull = true
 	s.broadcast()
-	return true
 }
 
 // syncPaneMoves validates every client's active pane-move preview against live
@@ -474,7 +495,7 @@ func (s *Server) syncPaneMoves() {
 			c.forceFull = true
 			continue
 		}
-		if mv.hasTarget && !s.sess.validMoveTarget(mv.paneID, mv.sourceWindow, mv.targetWindow) {
+		if mv.hasTarget && !s.sess.validDrop(mv.paneID, mv.sourceWindow, mv.targetWindow, mv.targetPane) {
 			if mv.mode == paneMoveKeyboard {
 				if next, ok := s.sess.initialMoveTarget(mv.sourceWindow); ok {
 					mv.targetWindow = next
@@ -499,6 +520,11 @@ func (c *compositor) paneMovePreview(s *session, area layout.Rect) (*layout.Tree
 	if (c.copyMode != nil && c.copyMode.open) || c.configWarningOpen || c.confirmOpen || c.menu != menuNone || c.displayPanesOpen {
 		return nil, 0, false
 	}
+	if mv.targetWindow == protocol.MoveTargetPane && s.validDrop(mv.paneID, mv.sourceWindow, mv.targetWindow, mv.targetPane) {
+		tree := s.windows[mv.sourceWindow].tree.Clone()
+		tree.Swap(mv.paneID, mv.targetPane)
+		return tree, mv.paneID, true
+	}
 	tree := s.buildMovePreviewTree(mv.paneID, mv.sourceWindow, mv.targetWindow, area)
 	if tree == nil {
 		return nil, 0, false
@@ -522,7 +548,7 @@ func drawMovePaneBanner(setCell helpSetCell, r layout.Rect, label string, fg, bg
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
-	text := fitHelpText(fmt.Sprintf(" ⇄ Move → %s ", label), r.W)
+	text := fitHelpText(" ⇄ "+label+" ", r.W)
 	putHelpText(setCell, r.X, r.Y, r.W, text, fg, bg, protocol.StyleBold)
 }
 
@@ -548,16 +574,18 @@ func drawMovePaneStatusHint(frame *protocol.Frame, setCell helpSetCell, cols, ro
 	}
 	var hint string
 	if mv.mode == paneMoveMouse {
-		if mv.hasTarget {
+		if mv.hasTarget && mv.targetWindow == protocol.MoveTargetPane {
+			hint = " release to swap "
+		} else if mv.hasTarget {
 			target := movePaneTargetLabel(s, mv.targetWindow)
 			hint = fmt.Sprintf(" drop to move → %s ", target)
 			if len([]rune(hint)) > width {
 				hint = fmt.Sprintf(" → %s ", target)
 			}
 		} else {
-			hint = " drag onto a window tab to move pane "
+			hint = " pane to swap · tab to move "
 			if len([]rune(hint)) > width {
-				hint = " drop on tab "
+				hint = " pane/tab "
 			}
 		}
 	} else {
