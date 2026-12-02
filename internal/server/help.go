@@ -39,9 +39,9 @@ var helpSections = []helpSection{
 		Title: "Windows",
 		Items: []helpItem{
 			{"C-a c", "New window"},
+			{"C-a f", "Freeze / thaw window"},
 			{"C-a 0-9", "Go to window number"},
-			{"C-a n / p", "Next / previous"},
-			{"C-a l", "Last window"},
+			{"C-a n / p / l", "Next / previous / last"},
 			{"C-a Shift+←/→", "Move left/right"},
 		},
 	},

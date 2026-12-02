@@ -456,6 +456,9 @@ func (s *Server) broadcast() {
 	var rects map[int]layout.Rect
 	w := s.activeWindow()
 	for c := range s.clients {
+		if w != nil && w.frozen {
+			c.cancelFrozenWindowInteractions()
+		}
 		if c.windowDrag != nil && !s.sess.hasWindow(c.windowDrag.source) {
 			c.windowDrag = nil
 			c.forceFull = true
@@ -483,7 +486,7 @@ func (s *Server) refreshWindowNames() {
 		return
 	}
 	for _, w := range s.sess.windows {
-		if w.pinnedName {
+		if w.pinnedName || w.frozen {
 			continue
 		}
 		p := s.sess.panes[w.activePane]

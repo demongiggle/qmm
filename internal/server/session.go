@@ -40,6 +40,7 @@ type window struct {
 	tree       *layout.Tree
 	activePane int
 	zoomed     bool
+	frozen     bool
 	name       string
 	// pinnedName keeps an explicit layout name visible instead of letting
 	// automatic process-based renaming replace it.

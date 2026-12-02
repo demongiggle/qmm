@@ -57,8 +57,8 @@ func (s *session) setWindowOrder(order []*window) bool {
 		return false
 	}
 	seen := make(map[*window]bool, len(order))
-	for _, w := range order {
-		if w == nil || seen[w] {
+	for i, w := range order {
+		if w == nil || seen[w] || (w.frozen && i != w.index) {
 			return false
 		}
 		seen[w] = true
@@ -153,7 +153,7 @@ func (s *Server) windowDragStart(c *clientConn, index, slot int) {
 		return
 	}
 	w := s.sess.windows[index]
-	if w == nil {
+	if w == nil || w.frozen {
 		return
 	}
 	c.windowDrag = &windowTabDrag{source: w, slot: clampWindowSlot(slot, len(s.sess.windows))}

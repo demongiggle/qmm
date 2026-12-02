@@ -51,7 +51,7 @@ func (s *session) otherWindowIndices(exclude int) []int {
 	idxs := s.sortedWindowIndices()
 	out := make([]int, 0, max(0, len(idxs)-1))
 	for _, idx := range idxs {
-		if idx != exclude {
+		if idx != exclude && !s.windows[idx].frozen {
 			out = append(out, idx)
 		}
 	}
@@ -62,19 +62,14 @@ func (s *session) initialMoveTarget(srcIdx int) (int, bool) {
 	if s == nil {
 		return protocol.MoveTargetNone, false
 	}
-	idxs := s.sortedWindowIndices()
-	if len(idxs) >= 2 {
-		pos := 0
-		for i, idx := range idxs {
-			if idx == srcIdx {
-				pos = i
-				break
+	others := s.otherWindowIndices(srcIdx)
+	if len(others) > 0 {
+		for _, idx := range others {
+			if idx > srcIdx {
+				return idx, true
 			}
 		}
-		next := idxs[(pos+1)%len(idxs)]
-		if next != srcIdx {
-			return next, true
-		}
+		return others[0], true
 	}
 	if src := s.windows[srcIdx]; src != nil && src.tree != nil && src.tree.Len() > 1 {
 		return protocol.MoveTargetNew, true
@@ -87,7 +82,7 @@ func (s *session) validMoveTarget(paneID, srcIdx, targetIdx int) bool {
 		return false
 	}
 	srcWin := s.windows[srcIdx]
-	if srcWin == nil || srcWin.tree == nil || !srcWin.tree.Has(paneID) {
+	if srcWin == nil || srcWin.frozen || srcWin.tree == nil || !srcWin.tree.Has(paneID) {
 		return false
 	}
 	if targetIdx == protocol.MoveTargetNew {
@@ -97,7 +92,7 @@ func (s *session) validMoveTarget(paneID, srcIdx, targetIdx int) bool {
 		return false
 	}
 	dstWin := s.windows[targetIdx]
-	return dstWin != nil && dstWin.tree != nil && dstWin.tree.Len() > 0 && !dstWin.tree.Has(paneID)
+	return dstWin != nil && !dstWin.frozen && dstWin.tree != nil && dstWin.tree.Len() > 0 && !dstWin.tree.Has(paneID)
 }
 
 func targetAnchorPane(w *window) (int, bool) {

@@ -259,6 +259,7 @@ type Tab struct {
 	Name       string
 	Active     bool
 	Zoomed     bool
+	Frozen     bool
 }
 
 // Frame carries screen updates. When Full is true, Cells covers the whole

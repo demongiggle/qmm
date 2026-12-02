@@ -54,6 +54,10 @@ func (s *Server) requestShutdown() {
 func (s *Server) handleShutdownConfirmInput(c *clientConn, data []byte) {
 	switch string(data) {
 	case "y", "Y", "\r", "\n":
+		if s.blocksInteractiveShutdown(c) {
+			s.closeShutdownConfirm(c)
+			return
+		}
 		s.requestShutdown()
 	case "n", "N", "q", "Q", "\x1b", "\x03":
 		s.closeShutdownConfirm(c)

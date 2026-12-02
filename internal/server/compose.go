@@ -381,7 +381,8 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 // a pending mouse selection keeps the same bar and tab hit zones.
 func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int, ch rune, fg, bg int32, style uint8), s *session, opts *settingsState, cols, rows int) {
 	sbY := rows - 1
-	showClock := opts.showClock()
+	frozen := s.activeWindow() != nil && s.activeWindow().frozen
+	showClock := opts.showClock() && !frozen
 	activeColor := c.chrome.activeBorder
 	bar := c.chrome.statusBar
 	modalOpen := c.configWarningOpen || c.confirmOpen || c.menu != menuNone
@@ -389,7 +390,7 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	if modalOpen || c.displayPanesOpen {
 		mv = nil
 	}
-	if mv != nil || (c.displayPanesOpen && !modalOpen) {
+	if frozen || mv != nil || (c.displayPanesOpen && !modalOpen) {
 		bar = c.chrome.modeStatus
 	}
 	for x := 0; x < cols; x++ {
@@ -400,7 +401,11 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	if showClock {
 		reserve = displayPanesClockWidth + 2 // clock plus a small gap
 	}
-	if badge := fmt.Sprintf("[%s]", s.sessionName()); len(badge) > 0 && col < cols-reserve {
+	const frozenHint = "Frozen · Ctrl-A f to thaw"
+	if frozen {
+		reserve = len([]rune(frozenHint)) + 1
+	}
+	if badge := fmt.Sprintf("[%s]", s.sessionName()); !frozen && len(badge) > 0 && col < cols-reserve {
 		badgeRunes := []rune(badge)
 		if col+len(badgeRunes) > cols-reserve {
 			badgeRunes = []rune(fitHelpText(badge, max(0, cols-reserve-col)))
@@ -417,6 +422,9 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	for _, idx := range s.sortedWindowIndices() {
 		ww := s.windows[idx]
 		label := fmt.Sprintf(" %d:%s", idx, ww.name)
+		if ww.frozen {
+			label = fmt.Sprintf(" %d:[F] %s", idx, ww.name)
+		}
 		isActive := idx == s.active
 		if isActive {
 			label += "*"
@@ -449,11 +457,15 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 			setCell(col, sbY, r, fg, bg, st)
 			col++
 		}
-		frame.Tabs = append(frame.Tabs, protocol.Tab{Index: idx, Start: start, End: col, Name: ww.name, Active: isActive, Zoomed: ww.zoomed})
+		frame.Tabs = append(frame.Tabs, protocol.Tab{Index: idx, Start: start, End: col, Name: ww.name, Active: isActive, Zoomed: ww.zoomed, Frozen: ww.frozen})
 		col++ // separator gap
 		if col >= cols-reserve {
 			break
 		}
+	}
+	if frozen {
+		putHelpText(setCell, cols-reserve+1, sbY, reserve-1, frozenHint, bar.accent, bar.bg, protocol.StyleBold)
+		frame.CursorVisible = false
 	}
 	if mv != nil {
 		drawMovePaneStatusHint(frame, setCell, cols, rows, mv, s, showClock, bar)
