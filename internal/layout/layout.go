@@ -274,6 +274,16 @@ func (t *Tree) Has(paneID int) bool {
 	return t.find(t.root, paneID) != nil
 }
 
+// Swap exchanges pane identities while preserving the split geometry.
+func (t *Tree) Swap(first, second int) bool {
+	a, b := t.find(t.root, first), t.find(t.root, second)
+	if a == nil || b == nil || a == b {
+		return false
+	}
+	a.pane, b.pane = b.pane, a.pane
+	return true
+}
+
 func (t *Tree) find(n *node, paneID int) *node {
 	if n == nil {
 		return nil

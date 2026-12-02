@@ -185,6 +185,8 @@ type ActionSelectUpdate struct {
 
 // Sentinel target window values for pane-move actions.
 const (
+	// MoveTargetPane selects a same-window swap with TargetPane.
+	MoveTargetPane = -3
 	// MoveTargetNone indicates no drop target is currently hovered.
 	MoveTargetNone = -2
 	// MoveTargetNew indicates a drop target that creates a new window.
@@ -196,12 +198,14 @@ const (
 type ActionMovePanePreview struct {
 	PaneID       int
 	TargetWindow int
+	TargetPane   int // Used only with MoveTargetPane.
 }
 
 // ActionMovePaneCommit drops PaneID into TargetWindow, mutating the session.
 type ActionMovePaneCommit struct {
 	PaneID       int
 	TargetWindow int
+	TargetPane   int // Used only with MoveTargetPane.
 }
 
 // ActionMovePaneCancel aborts an in-progress mouse pane-move preview without
