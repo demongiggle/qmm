@@ -365,8 +365,7 @@ func (a *attach) statusRow() int {
 
 func (a *attach) handleMouse(ev *tcell.EventMouse) {
 	x, y := ev.Position()
-	// Wheel steps are copy-mode scroll commands. Wheel-up also enters copy
-	// mode when the pane is live, matching tmux.
+	// The server routes wheel steps to the current view.
 	buttons := ev.Buttons()
 	if buttons&tcell.WheelUp != 0 {
 		a.cancelPaneMove()

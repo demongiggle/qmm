@@ -437,8 +437,9 @@ release anywhere else to cancel. Use `Ctrl-a` `m` if your terminal intercepts
 right-button input. Scrolling the wheel enters copy mode and moves through the
 active pane's scrollback; see
 [Scrollback and vim-style copy mode](#scrollback-and-vim-style-copy-mode).
-If help, settings, or pane numbers are open, a wheel event dismisses that
-overlay instead. While copy mode is open, a press outside its pane leaves copy
+The wheel also scrolls help, settings, sessions, saved layouts, and paste
+history while those menus are open. A wheel event dismisses the transient
+pane numbers. While copy mode is open, a press outside its pane leaves copy
 mode and then focuses, selects, drags, or switches windows as usual.
 
 Left-drag across text in a pane to select it. The moment the pointer leaves the

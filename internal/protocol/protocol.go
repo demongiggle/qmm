@@ -161,9 +161,8 @@ type ActionWindowDragEnd struct {
 // ActionWindowDragCancel abandons a tab drag without changing the order.
 type ActionWindowDragCancel struct{}
 
-// ActionWheel reports a mouse wheel step. Delta is negative for wheel-up
-// (towards older scrollback) and positive for wheel-down. The server uses it
-// to scroll copy mode, or to enter copy mode on the first wheel-up.
+// ActionWheel reports mouse wheel steps. Delta is negative for wheel-up and
+// positive for wheel-down. The server routes the steps to the current view.
 type ActionWheel struct {
 	Delta int
 }

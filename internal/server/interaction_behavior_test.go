@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,26 +63,27 @@ func requirePaneInput(t *testing.T, f *os.File, want string) {
 
 func TestOverlayRoutesMouseAndKeyboardPerClient(t *testing.T) {
 	cases := []struct {
-		name, prefix, marker string
-		mouseDismisses       bool
+		name, prefix, marker           string
+		clickDismisses, wheelDismisses bool
 	}{
-		{"help", "?", "QMM HELP", true},
-		{"settings", "s", "QMM SETTINGS", true},
-		{"sessions", "S", "QMM SESSIONS", true},
-		{"saved layouts", "L", "QMM LAYOUTS", true},
-		{"pane numbers", "q", "number selects", true},
-		{"shutdown confirmation", "&", "SHUTDOWN SESSION", false},
-		{"config recovery", "", "CONFIGURATION WARNING", false},
+		{"help", "?", "QMM HELP", true, false},
+		{"settings", "s", "QMM SETTINGS", true, false},
+		{"sessions", "S", "QMM SESSIONS", true, false},
+		{"saved layouts", "L", "QMM LAYOUTS", true, false},
+		{"pane numbers", "q", "number selects", true, true},
+		{"shutdown confirmation", "&", "SHUTDOWN SESSION", false, false},
+		{"config recovery", "", "CONFIGURATION WARNING", false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, event := range []struct {
-				name    string
-				message any
+				name      string
+				message   any
+				dismisses bool
 			}{
-				{"focus", protocol.ActionFocus{X: 42, Y: 2}},
-				{"wheel", protocol.ActionWheel{Delta: -1}},
-				{"Escape", protocol.Input{Data: []byte("\x1b")}},
+				{"focus", protocol.ActionFocus{X: 42, Y: 2}, tc.clickDismisses},
+				{"wheel", protocol.ActionWheel{Delta: -1}, tc.wheelDismisses},
+				{"Escape", protocol.Input{Data: []byte("\x1b")}, true},
 			} {
 				t.Run(event.name, func(t *testing.T) {
 					s, owner := newHelpServer(80, 24)
@@ -110,7 +112,7 @@ func TestOverlayRoutesMouseAndKeyboardPerClient(t *testing.T) {
 					if s.handleClientMessage(clientMsg{cli: owner, msg: event.message}) {
 						t.Fatal("dismissal event requested shutdown")
 					}
-					wantOverlay := event.name != "Escape" && !tc.mouseDismisses
+					wantOverlay := !event.dismisses
 					if got := ownerShowsOverlay(); got != wantOverlay {
 						t.Fatalf("overlay visible after %s = %t, want %t", event.name, got, wantOverlay)
 					}
@@ -134,6 +136,83 @@ func TestOverlayRoutesMouseAndKeyboardPerClient(t *testing.T) {
 						}
 					}
 				})
+			}
+		})
+	}
+}
+
+func TestWheelScrollsMenuViewport(t *testing.T) {
+	for _, tc := range []struct {
+		name, chord string
+		menu        menuKind
+	}{
+		{"help", "?", menuHelp},
+		{"settings", "s", menuSettings},
+		{"sessions", "S", menuSessions},
+		{"saved layouts", "L", menuLayouts},
+		{"paste history", "=", menuPasteHistory},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, c := newHelpServer(minCols, minRows)
+			var sessions []protocol.SessionInfo
+			var layouts []savedLayout
+			layoutTemplate := layoutsMenuFixture()[0]
+			for i := range 20 {
+				name := fmt.Sprintf("item-%02d", i)
+				sessions = append(sessions, protocol.SessionInfo{Name: name})
+				s.pasteHistory = append(s.pasteHistory, name)
+				saved := layoutTemplate
+				saved.Name = name
+				layouts = append(layouts, saved)
+			}
+			if tc.menu == menuLayouts {
+				s.layoutsPath = filepath.Join(t.TempDir(), "layouts.toml")
+				if err := writeLayouts(s.layoutsPath, layouts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sendBehaviorInput(s, c, "\x01"+tc.chord)
+			if tc.menu == menuSessions {
+				s.handleClientMessage(clientMsg{c, sessionListResult{list: sessions}})
+			}
+			width, height := compactMenuWidth, compactMenuHeight
+			if tc.menu == menuHelp {
+				width, height = helpMenuDimensions()
+			}
+			x, y, _, bottom := helpBox(s.cols, s.rows, width, height)
+			x += 2 + menuContentWidth(s.cols, s.rows, width, height, true)
+			scrollbarCell := func(y int) rune {
+				return behaviorFrame(t, c).Cells[y*s.cols+x].Ch
+			}
+			wheel := func(delta int) {
+				s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: delta}})
+				if c.menu != tc.menu || c.copyMode != nil {
+					t.Fatalf("wheel changed menu to %v or entered copy mode", c.menu)
+				}
+			}
+			if got := scrollbarCell(y + 1); got != '█' {
+				t.Fatalf("initial top scrollbar cell = %q, want thumb", got)
+			}
+			firstRow := func() string {
+				row := strings.Split(frameText(behaviorFrame(t, c)), "\n")[y+1]
+				return strings.ReplaceAll(row, "▸", " ")
+			}
+			initial := firstRow()
+			wheel(1)
+			if got := firstRow(); got == initial {
+				t.Fatal("first wheel step did not change the viewport")
+			}
+			for range 2 {
+				wheel(20)
+			}
+			if got := scrollbarCell(bottom - 1); got != '█' {
+				t.Fatalf("bottom scrollbar cell after wheel-down = %q, want thumb", got)
+			}
+			for range 2 {
+				wheel(-20)
+			}
+			if got := scrollbarCell(y + 1); got != '█' {
+				t.Fatalf("top scrollbar cell after wheel-up = %q, want thumb", got)
 			}
 		})
 	}
@@ -237,7 +316,12 @@ func TestBatchedPrefixChordsPreserveMenuLifetimes(t *testing.T) {
 			if !strings.Contains(frameText(behaviorFrame(t, c)), tc.top) {
 				t.Fatalf("missing top view %q", tc.top)
 			}
-			sendBehaviorInput(s, c, "q")
+			if tc.revealsSessions {
+				// Wheel-down at the end of scrollback closes copy mode.
+				s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: 1}})
+			} else {
+				sendBehaviorInput(s, c, "q")
+			}
 			if got := strings.Contains(frameText(behaviorFrame(t, c)), "QMM SESSIONS"); got != tc.revealsSessions {
 				t.Fatalf("sessions visible after closing %s = %t", tc.top, got)
 			}

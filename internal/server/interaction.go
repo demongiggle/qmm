@@ -41,6 +41,7 @@ func (s *Server) handleInput(c *clientConn, data []byte) {
 // is consumed even if it dismisses a menu. Lifecycle messages bypass this path.
 func (s *Server) routeOverlay(c *clientConn, msg any) bool {
 	input, keyboard := msg.(protocol.Input)
+	wheel, scrolling := msg.(protocol.ActionWheel)
 	route := func(key func(*clientConn, []byte), dismiss func(*clientConn)) bool {
 		if keyboard {
 			c.clearRepeat()
@@ -49,6 +50,13 @@ func (s *Server) routeOverlay(c *clientConn, msg any) bool {
 			dismiss(c)
 		}
 		return true
+	}
+	routeMenu := func(key func(*clientConn, []byte), dismiss func(*clientConn)) bool {
+		if scrolling {
+			s.scrollMenu(c, clampInt(wheel.Delta, -20, 20)*wheelStepLines)
+			return true
+		}
+		return route(key, dismiss)
 	}
 
 	// Copy mode owns its pane's keys; a recovery warning blocks all gestures,
@@ -63,6 +71,9 @@ func (s *Server) routeOverlay(c *clientConn, msg any) bool {
 		if s.copyModeConsumesAction(c, msg) {
 			return true
 		}
+		if scrolling {
+			return false // scroll the copy view above any pending menu
+		}
 	}
 	if c.configWarningOpen {
 		return route(s.handleConfigWarningInput, nil)
@@ -72,16 +83,16 @@ func (s *Server) routeOverlay(c *clientConn, msg any) bool {
 	}
 	_, sessionRefresh := msg.(sessionListResult)
 	if c.menu == menuSessions && !sessionRefresh {
-		return route(s.handleSessionsMenuInput, s.closeSessionsMenu)
+		return routeMenu(s.handleSessionsMenuInput, s.closeSessionsMenu)
 	}
 	if c.menu == menuLayouts {
-		return route(s.handleLayoutsMenuInput, s.closeLayoutsMenu)
+		return routeMenu(s.handleLayoutsMenuInput, s.closeLayoutsMenu)
 	}
 	if c.menu == menuPasteHistory && !sessionRefresh {
-		return route(s.handlePasteHistoryInput, s.closePasteHistory)
+		return routeMenu(s.handlePasteHistoryInput, s.closePasteHistory)
 	}
 	if c.menu == menuSettings {
-		return route(s.handleSettingsInput, s.closeSettings)
+		return routeMenu(s.handleSettingsInput, s.closeSettings)
 	}
 	if keyboard && s.displayPanesExpired(c) {
 		s.expireDisplayPanesFor(c)
@@ -98,7 +109,81 @@ func (s *Server) routeOverlay(c *clientConn, msg any) bool {
 		return true
 	}
 	if c.menu == menuHelp {
-		return route(s.handleHelpInput, s.closeHelp)
+		return routeMenu(s.handleHelpInput, s.closeHelp)
 	}
 	return false
+}
+
+func (s *Server) scrollMenu(c *clientConn, delta int) {
+	if delta == 0 || s.cols < minCols || s.rows < minRows {
+		return
+	}
+	var moved bool
+	switch c.menu {
+	case menuHelp:
+		_, maxTop := helpScrollMetrics(s.cols, s.rows)
+		s.helpScroll(c, delta, maxTop)
+		return
+	case menuSettings:
+		view := s.settingsSyncView(c)
+		moved = scrollMenuRows(view.lines, view.contentRows, 0, delta, &c.settingsTop, &c.settingsCursor, func(line settingsLine) int {
+			if line.option {
+				return line.cursor
+			}
+			return -1
+		})
+	case menuSessions:
+		if c.sessionsNaming {
+			return
+		}
+		view := buildSessionsMenuView(s.cols, s.rows, c.sessionsCursor, c.sessionsTop, c.sessionsList, false, "")
+		moved = scrollMenuRows(view.lines, view.contentRows, 0, delta, &c.sessionsTop, &c.sessionsCursor, func(line sessionsMenuLine) int {
+			return line.itemIdx
+		})
+	case menuLayouts:
+		if c.layoutsNaming || c.layoutsConfirmOverwrite != "" || c.layoutsConfirmDelete != "" {
+			return
+		}
+		view := buildLayoutsMenuView(s.cols, s.rows, c.layoutsCursor, c.layoutsTop, c.layoutsList, false, "", c.layoutsError, c.layoutsMessage)
+		moved = scrollMenuRows(view.lines, view.contentRows, view.statusRows, delta, &c.layoutsTop, &c.layoutsCursor, func(line layoutsMenuLine) int {
+			return line.itemIdx
+		})
+	case menuPasteHistory:
+		height := menuContentRows(s.cols, s.rows, compactMenuWidth, compactMenuHeight)
+		top := clampInt(c.pasteTop+delta, 0, max(0, len(c.pasteEntries)-height))
+		if top != c.pasteTop {
+			c.pasteTop = top
+			c.pasteCursor = clampInt(c.pasteCursor, top, min(len(c.pasteEntries), top+height)-1)
+			moved = true
+		}
+	}
+	if moved {
+		c.forceFull = true
+		s.broadcast()
+	}
+}
+
+// scrollMenuRows moves the viewport by display rows, including headings and
+// spacers. If the selection scrolls out of view, select the nearest visible item.
+func scrollMenuRows[Row any](lines []Row, height, statusRows, delta int, top, cursor *int, itemIndex func(Row) int) bool {
+	nextTop := clampInt(*top+delta, 0, max(0, len(lines)-height))
+	if nextTop == *top {
+		return false
+	}
+	*top = nextTop
+	// Leave room for the status rows that the layouts view tracks below its cursor.
+	end := min(len(lines), nextTop+height-statusRows)
+	nextCursor := *cursor
+	for _, line := range lines[nextTop:end] {
+		item := itemIndex(line)
+		if item < 0 {
+			continue
+		}
+		nextCursor = item
+		if item >= *cursor {
+			break
+		}
+	}
+	*cursor = nextCursor
+	return true
 }

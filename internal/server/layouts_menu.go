@@ -342,6 +342,7 @@ type layoutsMenuLine struct {
 type layoutsMenuView struct {
 	lines       []layoutsMenuLine
 	contentRows int
+	statusRows  int
 	top         int
 	maxTop      int
 	scrollable  bool
@@ -400,6 +401,7 @@ func buildLayoutsMenuView(cols, rows, cursor, top int, list []savedLayout, namin
 	return layoutsMenuView{
 		lines:       lines,
 		contentRows: contentRows,
+		statusRows:  tail,
 		top:         top,
 		maxTop:      maxTop,
 		scrollable:  maxTop > 0,
