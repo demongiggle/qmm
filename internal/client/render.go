@@ -607,7 +607,7 @@ func (a *attach) paneMoveTarget(x, y int) dropTarget {
 	}
 	if y == a.statusRow() {
 		for _, tab := range a.frame.Tabs {
-			if !tab.Active && x >= tab.Start && x < tab.End {
+			if !tab.Active && !tab.Frozen && x >= tab.Start && x < tab.End {
 				return dropTarget{window: tab.Index}
 			}
 		}

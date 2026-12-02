@@ -56,6 +56,9 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 	case protocol.Detach:
 		s.detachClient(c, "detached")
 	case protocol.Shutdown:
+		if s.blocksInteractiveShutdown(c) {
+			return false
+		}
 		s.requestShutdown()
 		return true
 	default:
@@ -69,6 +72,13 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 
 // handleAction applies a message that passed the client-local interaction rules.
 func (s *Server) handleAction(c *clientConn, action any) {
+	if s.activeWindowFrozen() {
+		switch action.(type) {
+		case protocol.ActionSelectWindow, protocol.ActionNextWindow, protocol.ActionPrevWindow, protocol.ActionNewWindow, sessionListResult:
+		default:
+			return
+		}
+	}
 	switch msg := action.(type) {
 	case protocol.ActionFocus:
 		s.focusAt(msg.X, msg.Y)
@@ -411,6 +421,7 @@ func repeatableResizeBind(seq string, direction uint8) prefixBinding {
 // Split keys mirror the divider they create: "|" puts a vertical divider
 // between left/right panes, "-" a horizontal divider between top/bottom ones.
 var prefixBindings = []prefixBinding{
+	prefixBind("f", (*Server).toggleWindowFreeze),
 	prefixBind("|", func(s *Server, c *clientConn) { s.splitActive(layout.Vertical) }),
 	prefixBind("-", func(s *Server, c *clientConn) { s.splitActive(layout.Horizontal) }),
 	prefixBind("c", func(s *Server, c *clientConn) { s.newWindow() }),
@@ -423,6 +434,9 @@ var prefixBindings = []prefixBinding{
 	// session, so the chord normally asks before shutting down the whole
 	// server; the settings page can turn that confirmation off.
 	prefixBind("&", func(s *Server, c *clientConn) {
+		if s.blocksInteractiveShutdown(c) {
+			return
+		}
 		if s.sess != nil && !s.sess.opts().confirmShutdown() {
 			s.requestShutdown()
 			return
@@ -481,6 +495,9 @@ func init() {
 }
 
 func (s *Server) writeRaw(c *clientConn, data []byte) {
+	if s.activeWindowFrozen() {
+		return
+	}
 	p := s.sess.activePane()
 	if p == nil {
 		return
@@ -683,6 +700,10 @@ func isPrefixOfBinding(seq string) bool {
 }
 
 func fireBinding(s *Server, c *clientConn, seq string) {
+	if s.activeWindowFrozen() && !frozenWindowBinding(seq) {
+		c.clearRepeat()
+		return
+	}
 	for _, b := range prefixBindings {
 		if b.seq == seq {
 			b.act(s, c)

@@ -184,6 +184,7 @@ Your shells, windows, and layout are still there.
 | `Ctrl-a` `m` | Move active pane to another window (preview with `←`/`→`, `c` new, `Enter` confirm) |
 | `Ctrl-a` `s` | Open categorized settings |
 | `Ctrl-a` `S` | Sessions (switch / new) |
+| `Ctrl-a` `f` | Freeze or thaw the active window |
 | `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
 | `Ctrl-a` `x` | Close current pane |
 | `Ctrl-a` `&` | Shut down session (confirm) |
@@ -199,6 +200,13 @@ Your shells, windows, and layout are still there.
 The split keys match the divider they draw: `|` separates left/right panes
 and `-` separates top/bottom panes. New panes and windows take focus
 immediately, so the next keystrokes go to the shell you just opened.
+
+Press `Ctrl-a` `f` to freeze a window for every attached client. Output keeps
+updating, and the split layout and zoom stay in place. A frozen tab shows
+`[F]`. The active window displays **Frozen · Ctrl-A f to thaw**. You can
+switch windows, open help or detach while it is frozen. Thaw the window to
+type, paste or edit its panes again. Freeze lasts for the live window's
+lifetime. A window created from a saved layout starts editable.
 
 Window tabs can be reordered by dragging them with the mouse or with
 `Ctrl-a` `Shift+←/→`. A drop inserts the grabbed tab at the boundary under the
