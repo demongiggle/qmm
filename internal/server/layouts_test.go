@@ -316,45 +316,6 @@ func TestRestoreLayoutCreatesNewWindowAndRunsCommands(t *testing.T) {
 	}
 }
 
-func TestRestoreLayoutFallsBackToShellForMissingCommand(t *testing.T) {
-	s, c := newLayoutTestServer(t)
-	cwd := t.TempDir()
-	l := savedLayout{
-		Name:  "missing",
-		Tree:  layout.New(1).Spec(),
-		Panes: []savedPane{{CWD: cwd, Command: []string{"qmm-command-that-does-not-exist"}}},
-	}
-	if err := s.restoreLayout(c, l); err != nil {
-		t.Fatalf("restoreLayout: %v", err)
-	}
-	w := s.sess.windows[1]
-	if w == nil {
-		t.Fatal("restored window not created")
-	}
-	p := s.sess.panes[w.activePane]
-	if p == nil || p.cmd == nil {
-		t.Fatal("fallback pane missing")
-	}
-	if got := filepath.Base(p.cmd.Args[0]); got != "sh" {
-		t.Fatalf("fallback command = %q, want sh", got)
-	}
-	if p.cmd.Dir != cwd {
-		t.Fatalf("fallback cwd = %q, want %q", p.cmd.Dir, cwd)
-	}
-	if len(c.queue) == 0 {
-		t.Fatal("missing command did not enqueue a notice")
-	}
-	found := false
-	for _, msg := range c.queue {
-		if _, ok := msg.(protocol.Notice); ok {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("queued messages = %T, want Notice", c.queue)
-	}
-}
-
 func TestRestoreLayoutRejectsInvalidSpecBeforeSpawning(t *testing.T) {
 	s, c := newLayoutTestServer(t)
 	l := savedLayout{Name: "bad", Tree: layout.New(1).Spec(), Panes: []savedPane{{}, {}}}
@@ -457,35 +418,67 @@ func TestSaveRestoreDeleteLayoutIntegration(t *testing.T) {
 	}
 }
 
-func TestRestoredCommandExitClosesPane(t *testing.T) {
-	s, c := newLayoutTestServer(t)
-	l := savedLayout{
-		Name:  "exit",
-		Tree:  layout.New(1).Spec(),
-		Panes: []savedPane{{Command: []string{"/bin/sh", "-c", "exit 0"}}},
-	}
-	if err := s.restoreLayout(c, l); err != nil {
-		t.Fatalf("restoreLayout: %v", err)
-	}
-	w := s.sess.windows[1]
-	if w == nil {
-		t.Fatal("restored window not created")
-	}
-	id := w.activePane
-	select {
-	case got := <-s.sess.exitCh:
-		if got != id {
-			t.Fatalf("exit pane = %d, want %d", got, id)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("command exit was not reported")
-	}
-	s.handlePaneExit(id)
-	if _, ok := s.sess.panes[id]; ok {
-		t.Fatal("exited pane still in session")
-	}
-	if _, ok := s.sess.windows[1]; ok {
-		t.Fatal("window with no panes still exists")
+func TestRestoredCommandReturnsToInteractiveShell(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		argv   []string
+		status string
+	}{
+		{"success", []string{"/bin/sh", "-c", "exit 0"}, "0"},
+		{"failure", []string{"/bin/sh", "-c", "printf 'saved-%s\\n' error >&2; exit 23"}, "23"},
+		{"missing", []string{"qmm-command-that-does-not-exist"}, "127"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, c := newLayoutTestServer(t)
+			cwd := t.TempDir()
+			if tc.name == "failure" {
+				profile := filepath.Join(cwd, "profile")
+				if err := os.WriteFile(profile, []byte("set -e\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("ENV", profile)
+			}
+			l := savedLayout{Name: "monitor", Tree: layout.New(1).Spec(), Panes: []savedPane{{CWD: cwd, Command: tc.argv}}}
+			if err := s.restoreLayout(c, l); err != nil {
+				t.Fatal(err)
+			}
+			p := s.sess.activePane()
+			// The completed command's status and the interactive flag come
+			// from the same login shell that accepted the saved command.
+			s.handleInput(c, []byte("printf 'status=%s shell=%s\\n' \"$?\" \"$-\" > result\n"))
+			path := filepath.Join(cwd, "result")
+			var result []byte
+			for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+				result, _ = os.ReadFile(path)
+				if len(result) != 0 {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			flags, ok := strings.CutPrefix(string(result), "status="+tc.status+" shell=")
+			if !ok || !strings.Contains(flags, "i") {
+				t.Fatalf("interactive shell response = %q", result)
+			}
+			if tc.name == "failure" && !paneContains(p, "saved-error") {
+				t.Fatal("command error missing from pane")
+			}
+			if tc.name == "missing" && !paneContains(p, "not found") {
+				t.Fatal("missing executable error missing from pane")
+			}
+			s.handleInput(c, []byte("exit\n"))
+			select {
+			case id := <-s.sess.exitCh:
+				if id != p.id {
+					t.Fatalf("exited pane = %d, want %d", id, p.id)
+				}
+				s.handlePaneExit(id)
+			case <-time.After(3 * time.Second):
+				t.Fatal("explicit shell exit did not close pane")
+			}
+			if len(s.sess.windows) != 1 || s.sess.active != 0 {
+				t.Fatal("closing restored pane did not return to original window")
+			}
+		})
 	}
 }
 
@@ -513,4 +506,74 @@ func TestSaveCurrentLayoutPersistsActiveTree(t *testing.T) {
 	if _, existed, err := s.saveCurrentLayout("dev"); err != nil || !existed {
 		t.Fatalf("overwrite = existed:%v err:%v, want true/nil", existed, err)
 	}
+}
+
+func TestRestoreRunsForegroundJobWithShellStartup(t *testing.T) {
+	s, c := newLayoutTestServer(t)
+	dir := t.TempDir()
+	// dash reads ENV when interactive. Only a shell that ran this startup
+	// file can find the monitor by name and pass its startup setting on.
+	// The monitor then redirects all three terminal streams while it runs.
+	startup := filepath.Join(dir, "profile")
+	if err := os.WriteFile(startup, []byte("export PATH=\"$PWD:$PATH\" QMM_TEST_PROFILE=loaded\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ENV", startup)
+	monitor := filepath.Join(dir, "qmm-test-monitor")
+	if err := os.WriteFile(monitor, []byte(`#!/bin/sh
+test -t 0 && test -t 1 && test -t 2 && test "$QMM_TEST_PROFILE" = loaded || exit 77
+printf '%s\0' "$@" > received
+exec sleep 60 </dev/null >/dev/null 2>&1
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"monitor", "--client", "codereview", "--cc-mail", "one", "--cc-mail", "two", "", "two words", "a'quote", "$(touch injected);*", `a\b`}
+	l := savedLayout{Name: "review", Tree: layout.New(1).Spec(), Panes: []savedPane{{CWD: dir, Command: append([]string{"qmm-test-monitor"}, args...)}}}
+	if err := s.restoreLayout(c, l); err != nil {
+		t.Fatal(err)
+	}
+	p := s.sess.activePane()
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+		argv, _, _ := foregroundProcess(p)
+		if len(argv) > 0 && filepath.Base(argv[0]) == "sleep" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "received"))
+	if err != nil || string(b) != strings.Join(args, "\x00")+"\x00" {
+		t.Fatalf("restored argv = %q, err = %v", b, err)
+	}
+	fg, err := tcgetpgrp(p.ptmx.Fd())
+	if err != nil || fg == p.cmd.Process.Pid {
+		t.Fatalf("foreground job pgid = %d, shell pid = %d, err = %v", fg, p.cmd.Process.Pid, err)
+	}
+	s.handleInput(c, []byte{3})
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+		if fg, _ := tcgetpgrp(p.ptmx.Fd()); fg == p.cmd.Process.Pid {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Ctrl-C did not return foreground control to the original shell")
+}
+
+func TestRestorePreservesTerminalSensitiveArguments(t *testing.T) {
+	s, c := newLayoutTestServer(t)
+	dir := t.TempDir()
+	args := []string{"one\ntwo\rthree\t\x03\x7f", strings.Repeat("'", 2800)}
+	cmd := []string{"/bin/sh", "-c", `printf '%s\0' "$@" > received`, "script"}
+	l := savedLayout{Name: "literal", Tree: layout.New(1).Spec(), Panes: []savedPane{{CWD: dir, Command: append(cmd, args...)}}}
+	if err := s.restoreLayout(c, l); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); {
+		b, _ := os.ReadFile(filepath.Join(dir, "received"))
+		if string(b) == strings.Join(args, "\x00")+"\x00" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("control bytes or long quoted argument lost during restore")
 }

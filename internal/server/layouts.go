@@ -326,19 +326,18 @@ func (s *Server) persistLayouts(list []savedLayout) error {
 }
 
 // restoreLayout builds a new window from a saved layout. Existing windows are
-// left untouched. Commands that fail to start fall back to a shell in the saved
-// cwd and produce a logged warning plus a client-local bell.
+// left untouched. The interactive shell displays errors from the command.
 func (s *Server) restoreLayout(c *clientConn, l savedLayout) error {
 	dummyIDs := make([]int, len(l.Panes))
 	for i := range dummyIDs {
 		dummyIDs[i] = i
 	}
-	if _, err := layout.FromSpec(l.Tree, dummyIDs); err != nil {
+	shape, err := layout.FromSpec(l.Tree, dummyIDs)
+	if err != nil {
 		return err
 	}
 
-	area := s.contentRect()
-	cols, rows := max(1, area.W), max(1, area.H)
+	rects := shape.Compute(s.contentRect())
 
 	ids := make([]int, 0, len(l.Panes))
 	cleanup := func() {
@@ -351,6 +350,8 @@ func (s *Server) restoreLayout(c *clientConn, l savedLayout) error {
 	}
 	var warnings []string
 	for i, sp := range l.Panes {
+		rect := rects[i]
+		cols, rows := max(1, rect.W), max(1, rect.H)
 		p, err := s.sess.spawnPaneCommand(sp.CWD, sp.Command, cols, rows)
 		if err != nil && len(sp.Command) > 0 {
 			warnings = append(warnings, fmt.Sprintf("layout %q pane %d: %v", l.Name, i+1, err))

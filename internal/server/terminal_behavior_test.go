@@ -30,7 +30,7 @@ func newPaneOutputFixture(t *testing.T) (*Server, *clientConn, func(string)) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		p.readLoop(nil, func() {
+		p.readLoop(func() {
 			select {
 			case ready <- struct{}{}:
 			default:

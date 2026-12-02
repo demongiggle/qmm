@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"syscall"
 	"unicode/utf8"
 	"unsafe"
@@ -26,12 +25,11 @@ const (
 
 // pane is one shell running inside a PTY, rendered through a virtual terminal.
 type pane struct {
-	id        int
-	cmd       *exec.Cmd
-	ptmx      *os.File
-	vt        vt10x.Terminal
-	sb        scrollback
-	closeOnce sync.Once
+	id   int
+	cmd  *exec.Cmd
+	ptmx *os.File
+	vt   vt10x.Terminal
+	sb   scrollback
 }
 
 // window is a tab inside the session, holding a split tree of panes.
@@ -169,23 +167,21 @@ func (s *session) spawnPane(dir string, cols, rows int) (*pane, error) {
 	return s.spawnPaneCommand(dir, nil, cols, rows)
 }
 
-// spawnPaneCommand starts either the user's login shell (nil argv) or a saved
-// command (argv) inside a fresh PTY. Commands are exec'd directly so a restored
-// pane behaves like any other qmm pane and closes when its command exits.
+// spawnPaneCommand opens the same login shell as a new pane and, for a
+// restore, submits the saved foreground command to that shell.
 func (s *session) spawnPaneCommand(dir string, argv []string, cols, rows int) (*pane, error) {
-	if len(argv) > 0 && argv[0] == "" {
-		return nil, fmt.Errorf("spawn command: empty argv[0]")
-	}
-	var cmd *exec.Cmd
-	if len(argv) == 0 {
-		cmd = exec.Command(shellPath(), "-l")
-	} else {
-		cmd = exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(shellPath(), "-l")
+	var line, script string
+	if len(argv) > 0 {
+		var err error
+		line, script, err = restoredCommandLine(cmd.Path, argv)
+		if err != nil {
+			return nil, fmt.Errorf("prepare saved command: %w", err)
+		}
 	}
 	// Be explicit: the child gets its own session and controlling tty so a
 	// process-group kill aimed at a pane can never hit our own group.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
-	cmd.Env = append(os.Environ(), "TERM=xterm-256color", "QMM_SESSION="+s.sessionName())
 	if dir != "" {
 		if st, err := os.Stat(dir); err == nil && st.IsDir() {
 			cmd.Dir = dir
@@ -197,6 +193,8 @@ func (s *session) spawnPaneCommand(dir string, argv []string, cols, rows int) (*
 		}
 	}
 
+	cmd.Env = append(cmd.Environ(), "TERM=xterm-256color", "QMM_SESSION="+s.sessionName())
+
 	if cols < 1 {
 		cols = 80
 	}
@@ -205,11 +203,10 @@ func (s *session) spawnPaneCommand(dir string, argv []string, cols, rows int) (*
 	}
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
 	if err != nil {
-		what := "shell"
-		if len(argv) > 0 {
-			what = "command"
+		if script != "" {
+			_ = os.Remove(script)
 		}
-		return nil, fmt.Errorf("spawn %s: %w", what, err)
+		return nil, fmt.Errorf("spawn shell: %w", err)
 	}
 
 	id := s.nextPaneID
@@ -221,14 +218,26 @@ func (s *session) spawnPaneCommand(dir string, argv []string, cols, rows int) (*
 		ptmx: ptmx,
 	}
 	p.initTerminal(cols, rows)
-	s.panes[id] = p
-	go p.readLoop(s.exitCh, s.onOutput)
-	// Reap the child when it exits; the PTY read loop usually notices first
-	// (EIO after the last output), so both paths go through notifyExit.
+	go p.readLoop(s.onOutput)
+	// Only the shell's exit ends the pane. A PTY read error alone says
+	// nothing about whether the process is still alive.
 	go func() {
-		_ = p.cmd.Wait()
-		p.notifyExit(s.exitCh)
+		_ = cmd.Wait()
+		if script != "" {
+			_ = os.Remove(script)
+		}
+		if s.exitCh != nil {
+			s.exitCh <- id
+		}
 	}()
+	if line != "" {
+		if _, err := ptmx.WriteString(line + "\n"); err != nil {
+			_ = ptmx.Close()
+			_ = cmd.Process.Kill()
+			return nil, fmt.Errorf("submit saved command: %w", err)
+		}
+	}
+	s.panes[id] = p
 	return p, nil
 }
 
@@ -322,15 +331,6 @@ func isShellArgv(argv []string) bool {
 		}
 	}
 	return false
-}
-
-// notifyExit reports the pane's death exactly once.
-func (p *pane) notifyExit(ch chan int) {
-	p.closeOnce.Do(func() {
-		if ch != nil {
-			ch <- p.id
-		}
-	})
 }
 
 // kill sends SIGHUP to the pane's foreground process group (like a terminal

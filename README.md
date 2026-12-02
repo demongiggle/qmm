@@ -333,13 +333,16 @@ foreground command line and working directory at save time.
 - `q`, `Esc`, `Ctrl-c`, or `Ctrl-a` `L` closes the menu; on short
   terminals the list scrolls like help and settings.
 
-Each pane restores its foreground command (the full argv) in its saved working
-directory. Idle shell panes reopen `$SHELL -l` in the saved directory instead.
-Restored commands run directly, not through a shell, so shell builtins,
-history, aliases, pipes, redirections, and the original environment are not
-reconstructed. A restored command closes its pane when it exits, matching the
-normal qmm pane lifecycle. If a saved command can no longer start, qmm opens a
-shell in the saved directory, logs the failure, and rings the bell.
+Each restored pane opens the usual interactive login shell (`$SHELL -l`) in
+its saved working directory. qmm submits the saved command and arguments as a
+foreground job. Shell startup files apply just as they do in a new pane. When
+the command finishes, fails, or is interrupted with `Ctrl-c`, its output stays
+in the pane and the shell accepts the next command. Type `exit` at the prompt
+or press `Ctrl-a` `x` to close the pane.
+
+Layouts capture the running program's arguments. Shell history, pipelines,
+redirections, and environment changes made by hand in the original shell are
+outside that snapshot.
 
 Layouts persist in `layouts.toml` in the same directory as `config.toml`
 (including when `QMM_CONFIG` points elsewhere) with `0600` permissions and

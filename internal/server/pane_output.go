@@ -12,11 +12,10 @@ func (p *pane) initTerminal(cols, rows int) {
 }
 
 // readLoop feeds the PTY stream to the VT, which records rows as they scroll.
-func (p *pane) readLoop(exitCh chan int, onOutput func()) {
+func (p *pane) readLoop(onOutput func()) {
 	br := bufio.NewReaderSize(p.ptmx, 32*1024)
 	for {
 		if err := p.vt.Parse(br); err != nil {
-			p.notifyExit(exitCh)
 			return
 		}
 		// Drain the entire buffered PTY chunk before scheduling a render so
