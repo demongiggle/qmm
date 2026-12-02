@@ -235,6 +235,6 @@ func (c *compositor) drawSelection(setCell copyCellSetter, st *selectionState, r
 				return c.chrome.copySelFG, c.chrome.copySelBG, 0, true
 			}
 			return 0, 0, 0, false
-		}, c.chrome.mapColor)
+		}, &c.chrome)
 	}
 }

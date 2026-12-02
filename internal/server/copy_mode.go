@@ -785,7 +785,7 @@ func (c *compositor) drawCopyMode(setCell copyCellSetter, st *copyModeState) {
 				return c.chrome.copyCursorFG, c.chrome.copyCursorBG, protocol.StyleBold, true
 			}
 			return 0, 0, 0, false
-		}, c.chrome.mapColor)
+		}, &c.chrome)
 	}
 }
 

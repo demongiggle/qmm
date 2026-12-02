@@ -97,13 +97,16 @@ func buildANSI256(p Palette) [256]int32 {
 	text := Color(p.Text)
 	muted := Color(p.Muted)
 	accent := Color(p.Accent)
-	status := Color(p.Status)
+	blue := Color(p.Prompt)
 	success := Color(p.Success)
 	warning := Color(p.Warning)
 	err := Color(p.Error)
 	link := Color(p.Link)
+	if blue == link || blue == accent {
+		blue = Mix(blue, 0x5f87ff, 0.55)
+	}
 
-	base := [6]int32{bg, err, success, warning, status, accent}
+	base := [6]int32{bg, err, success, warning, blue, accent}
 	table[0] = bg
 	copy(table[1:6], base[1:6])
 	table[6] = link

@@ -6,9 +6,9 @@ import (
 	"github.com/demongiggle/qmm/internal/vt10x"
 )
 
-func (p *pane) initTerminal(cols, rows int) {
+func (p *pane) initTerminal(cols, rows int, opts ...vt10x.TerminalOption) {
 	p.sb.Clear()
-	p.vt = vt10x.New(vt10x.WithSize(cols, rows), vt10x.WithScrollback(&p.sb))
+	p.vt = vt10x.New(append(opts, vt10x.WithSize(cols, rows), vt10x.WithScrollback(&p.sb))...)
 }
 
 // readLoop feeds the PTY stream to the VT, which records rows as they scroll.

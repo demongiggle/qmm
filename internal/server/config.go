@@ -149,6 +149,7 @@ func (s *Server) initConfig(logPath string) {
 	s.configPath = path
 	st, warning := loadConfig(path)
 	s.sess.settings = st
+	s.sess.updatePanePalette()
 	if warning != nil {
 		logConfigWarning(s.configLogPath, *warning)
 		s.pendingConfigWarning = warning
@@ -179,6 +180,7 @@ func (s *Server) reloadConfig(c *clientConn) {
 	}
 	st, warning := loadConfig(s.configPath)
 	s.sess.settings = st
+	s.sess.updatePanePalette()
 	s.needFull = true
 	if warning != nil {
 		logConfigWarning(s.configLogPath, *warning)

@@ -185,7 +185,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			if p == nil {
 				continue
 			}
-			blitPane(setPaneCell, p, r, c.chrome.mapColor)
+			blitPane(setPaneCell, p, r, &c.chrome)
 			if id == previewPaneID {
 				activeRect, haveActive = r, true
 			}
@@ -251,7 +251,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			if selected {
 				c.drawSelection(setPaneCell, c.selection, r)
 			} else {
-				blitPane(setPaneCell, p, r, c.chrome.mapColor)
+				blitPane(setPaneCell, p, r, &c.chrome)
 			}
 			if id == w.activePane {
 				activeRect, haveActive = r, true
@@ -334,7 +334,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 					if selected {
 						c.drawSelection(setPaneCell, c.selection, inner)
 					} else {
-						blitPane(setPaneCell, p, inner, c.chrome.mapColor)
+						blitPane(setPaneCell, p, inner, &c.chrome)
 					}
 					cur := p.vtCursor()
 					frame.CursorX, frame.CursorY = inner.X+clampInt(cur.x, 0, inner.W-1), inner.Y+cur.y
@@ -521,12 +521,8 @@ func borderTouchesRect(x, y int, m uint8, r layout.Rect) bool {
 	return false
 }
 
-// blitPane copies the pane's virtual screen into the cell buffer. mapColor
-// applies the active theme to each foreground/background protocol color.
-func blitPane(setCell copyCellSetter, p *pane, r layout.Rect, mapColor func(int32, bool) int32) {
-	if mapColor == nil {
-		mapColor = func(c int32, _ bool) int32 { return c }
-	}
+// blitPane copies the pane's virtual screen into the cell buffer.
+func blitPane(setCell copyCellSetter, p *pane, r layout.Rect, colors *chrome) {
 	p.vt.Lock()
 	defer p.vt.Unlock()
 	cols, rows := p.vt.Size()
@@ -537,8 +533,7 @@ func blitPane(setCell copyCellSetter, p *pane, r layout.Rect, mapColor func(int3
 			if cell.Ch == 0 {
 				cell.Ch = ' '
 			}
-			cell.FG = mapColor(cell.FG, true)
-			cell.BG = mapColor(cell.BG, false)
+			cell.FG, cell.BG = colors.mapPaneColors(cell.FG, cell.BG)
 			setCell(r.X+x, r.Y+y, cell)
 		})
 	}
@@ -547,10 +542,7 @@ func blitPane(setCell copyCellSetter, p *pane, r layout.Rect, mapColor func(int3
 // blitSnapshotLine draws a frozen row in terminal columns. Wide characters
 // occupy two columns, with a space drawn in the continuation cell. The
 // caller supplies selection and cursor highlights in the same coordinates.
-func blitSnapshotLine(setCell copyCellSetter, line copyLine, x0, y, width int, hl func(col int) (fg, bg int32, style uint8, ok bool), mapColor func(int32, bool) int32) {
-	if mapColor == nil {
-		mapColor = func(c int32, _ bool) int32 { return c }
-	}
+func blitSnapshotLine(setCell copyCellSetter, line copyLine, x0, y, width int, hl func(col int) (fg, bg int32, style uint8, ok bool), colors *chrome) {
 	for x := 0; x < width; x++ {
 		cell := blankCopyCell()
 		if x < len(line.cells) {
@@ -559,8 +551,7 @@ func blitSnapshotLine(setCell copyCellSetter, line copyLine, x0, y, width int, h
 		if cell.Ch == 0 {
 			cell.Ch = ' '
 		}
-		cell.FG = mapColor(cell.FG, true)
-		cell.BG = mapColor(cell.BG, false)
+		cell.FG, cell.BG = colors.mapPaneColors(cell.FG, cell.BG)
 		if hl != nil {
 			if hfg, hbg, hstyle, ok := hl(x); ok {
 				cell.FG, cell.BG, cell.Style = hfg, hbg, hstyle

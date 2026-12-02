@@ -101,7 +101,8 @@ func TestThemeColorMapping(t *testing.T) {
 	if got := c.mapColor(rgb, true); got != rgb {
 		t.Fatalf("truecolor changed: %#x", got)
 	}
-	if got := defaultChrome().mapColor(196, true); got != 196 {
+	terminal := defaultChrome()
+	if got := terminal.mapColor(196, true); got != 196 {
 		t.Fatalf("default palette mapped 196 to %#x", got)
 	}
 }
@@ -136,6 +137,45 @@ func TestComposeAppliesThemeToPaneAndChrome(t *testing.T) {
 	}
 	if tab := cellAt(f, f.Tabs[0].Start, 23); tab.FG != ch.activeFG || tab.BG != ch.activeBorder {
 		t.Errorf("active tab colors = %#x/%#x, want %#x/%#x", tab.FG, tab.BG, ch.activeFG, ch.activeBorder)
+	}
+}
+
+func TestComposeKeepsVimDiffHighlightsReadable(t *testing.T) {
+	for _, tc := range []struct {
+		theme string
+		sgr   string
+	}{
+		{"catppuccin-mocha", "\x1b[44mA\x1b[45mC\x1b[94;46mD\x1b[0;1;101mT"},
+		{"catppuccin-latte", "\x1b[48;5;81mA\x1b[48;5;225mC\x1b[94;48;5;159mD\x1b[0;1;101mT"},
+	} {
+		t.Run(tc.theme, func(t *testing.T) {
+			s := newTestSession()
+			setTheme(t, s.opts(), tc.theme)
+			input := tc.sgr + "\x1b[0;38;2;0;0;1;45mR\x1b[0;31;44;7mI"
+			if _, err := s.panes[1].vt.Write([]byte(input)); err != nil {
+				t.Fatal(err)
+			}
+			f := (&clientView{}).compose(s, 80, 24, true)
+			backgrounds := make(map[int32]rune)
+			for x, ch := range "ACDT" {
+				cell := cellAt(f, x, 0)
+				if cell.Ch != ch || contrastRatio(cell.FG, cell.BG) < 4.5 {
+					t.Errorf("diff cell %c = %+v, want readable foreground and background", ch, cell)
+				}
+				if other, duplicate := backgrounds[cell.BG]; duplicate {
+					t.Errorf("diff cells %c and %c share background %#x", other, ch, cell.BG)
+				}
+				backgrounds[cell.BG] = ch
+			}
+			if got, want := cellAt(f, 4, 0).FG, protocol.RGBColor(0, 0, 1); got != want {
+				t.Errorf("near-black RGB foreground = %#x, want %#x", got, want)
+			}
+			p := s.opts().themePalette()
+			cell := cellAt(f, 5, 0)
+			if cell.BG != protocolRGB(p.ANSI256[4]) || cell.Style&protocol.StyleReverse == 0 {
+				t.Errorf("reverse video = %+v, want original background and reverse flag", cell)
+			}
+		})
 	}
 }
 

@@ -259,8 +259,10 @@ help, settings, dialogs, pane numbers, text selection, and the copy cursor —
 and applies a full 256-color ANSI table to pane output. Entries 0–15
 come from the theme's semantic colors; the standard 16–231 color cube and the
 232–255 grayscale ramp are tinted toward the theme background, accent, and
-text. Truecolor RGB output is left untouched. The default theme preserves the
-classic qmm colors and does not change pane output. Themes are saved as
+text. qmm reports the named palette to applications that query the terminal
+and adjusts themed text when an indexed background makes it hard to read.
+Explicit RGB colors are preserved. The default theme preserves the classic qmm
+colors and does not change pane output. Themes are saved as
 `theme` under `[appearance]` in `config.toml`.
 
 The selected theme sets the status bar colors and uses its accent for the

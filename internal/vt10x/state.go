@@ -105,6 +105,7 @@ type State struct {
 	tabs          []bool
 	title         string
 	colorOverride map[Color]Color
+	colorQuery    func(Color) (int32, bool)
 }
 
 func newState(info TerminalInfo) *State {
@@ -112,6 +113,7 @@ func newState(info TerminalInfo) *State {
 		w:             info.w,
 		history:       info.history,
 		colorOverride: make(map[Color]Color),
+		colorQuery:    info.colorQuery,
 	}
 }
 
@@ -272,10 +274,6 @@ func (t *State) setChar(c rune, attr *Glyph, x, y int) {
 	//if t.options.BrightBold && attr.Mode&AttrBold != 0 && attr.FG < 8 {
 	if attr.Mode&AttrBold != 0 && attr.FG < 8 {
 		t.lines[y][x].FG = attr.FG + 8
-	}
-	if attr.Mode&AttrReverse != 0 {
-		t.lines[y][x].FG = attr.BG
-		t.lines[y][x].BG = attr.FG
 	}
 }
 
@@ -663,7 +661,7 @@ func (t *State) setAttr(attr []int) {
 				if !between(r, 0, 255) || !between(g, 0, 255) || !between(b, 0, 255) {
 					t.logf("bad fg rgb color (%d,%d,%d)\n", r, g, b)
 				} else {
-					t.cur.Attr.FG = Color(r<<16 | g<<8 | b)
+					t.cur.Attr.FG = rgbColor(r, g, b)
 				}
 			} else {
 				t.logf("gfx attr %d unknown\n", a)
@@ -684,7 +682,7 @@ func (t *State) setAttr(attr []int) {
 				if !between(r, 0, 255) || !between(g, 0, 255) || !between(b, 0, 255) {
 					t.logf("bad bg rgb color (%d,%d,%d)\n", r, g, b)
 				} else {
-					t.cur.Attr.BG = Color(r<<16 | g<<8 | b)
+					t.cur.Attr.BG = rgbColor(r, g, b)
 				}
 			} else {
 				t.logf("gfx attr %d unknown\n", a)

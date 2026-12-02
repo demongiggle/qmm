@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"unicode/utf8"
 	"unsafe"
@@ -14,6 +15,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/demongiggle/qmm/internal/layout"
+	"github.com/demongiggle/qmm/internal/theme"
 	"github.com/demongiggle/qmm/internal/vt10x"
 )
 
@@ -51,10 +53,11 @@ type session struct {
 	active  int
 	// last is the window active before the current one (-1 when unknown).
 	// prefix+l (last-window) toggles back to it.
-	last       int
-	nextPaneID int
-	panes      map[int]*pane
-	settings   settingsState
+	last        int
+	nextPaneID  int
+	panes       map[int]*pane
+	settings    settingsState
+	panePalette atomic.Pointer[theme.Palette]
 
 	// exitCh receives pane IDs whose child process has exited.
 	exitCh chan int
@@ -217,7 +220,7 @@ func (s *session) spawnPaneCommand(dir string, argv []string, cols, rows int) (*
 		cmd:  cmd,
 		ptmx: ptmx,
 	}
-	p.initTerminal(cols, rows)
+	p.initTerminal(cols, rows, vt10x.WithWriter(ptmx), vt10x.WithColorQuery(s.panePaletteColor))
 	go p.readLoop(s.onOutput)
 	// Only the shell's exit ends the pane. A PTY read error alone says
 	// nothing about whether the process is still alive.

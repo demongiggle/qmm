@@ -5,6 +5,7 @@ import (
 
 	"github.com/demongiggle/qmm/internal/protocol"
 	"github.com/demongiggle/qmm/internal/theme"
+	"github.com/demongiggle/qmm/internal/vt10x"
 )
 
 // helpColors is the palette shared by the help, settings, sessions, warning,
@@ -195,7 +196,7 @@ func protocolRGB(c int32) int32 {
 // mapColor maps a pane cell color into the active theme. Palette indexes are
 // replaced by the theme's materialized 256-color table; default colors become
 // the theme's text/background; truecolor RGB cells are left alone.
-func (c chrome) mapColor(col int32, fg bool) int32 {
+func (c *chrome) mapColor(col int32, fg bool) int32 {
 	if !c.themed {
 		return col
 	}
@@ -209,6 +210,62 @@ func (c chrome) mapColor(col int32, fg bool) int32 {
 		return protocolRGB(c.ansi[col])
 	}
 	return col
+}
+
+func (s *session) updatePanePalette() {
+	p := s.opts().themePalette()
+	if p.ID == "default" {
+		s.panePalette.Store(nil)
+		return
+	}
+	s.panePalette.Store(&p)
+}
+
+// The PTY read loop may answer color queries while the server changes themes.
+// The terminal-default theme gets its colors from the attached host.
+func (s *session) panePaletteColor(color vt10x.Color) (int32, bool) {
+	p := s.panePalette.Load()
+	if p == nil {
+		return 0, false
+	}
+	switch color {
+	case vt10x.DefaultFG:
+		return theme.Color(p.Text), true
+	case vt10x.DefaultBG:
+		return theme.Color(p.Background), true
+	default:
+		if color < 256 {
+			return p.ANSI256[color], true
+		}
+		return 0, false
+	}
+}
+
+// Keep text legible when theme remapping puts it on a similarly colored
+// indexed background. An explicit RGB color bypasses palette remapping.
+func (c *chrome) mapPaneColors(fg, bg int32) (int32, int32) {
+	if c == nil || !c.themed {
+		return fg, bg
+	}
+	mappedFG, mappedBG := c.mapColor(fg, true), c.mapColor(bg, false)
+	const minContrast = 4.5
+	if bg < 0 || bg > 255 || fg > 255 || fg == bg ||
+		contrastRatio(mappedFG, mappedBG) >= minContrast {
+		return mappedFG, mappedBG
+	}
+
+	textContrast := contrastRatio(c.text, mappedBG)
+	backgroundContrast := contrastRatio(c.background, mappedBG)
+	if textContrast >= minContrast && textContrast >= backgroundContrast {
+		return c.text, mappedBG
+	}
+	if backgroundContrast >= minContrast {
+		return c.background, mappedBG
+	}
+	if contrastRatio(0, mappedBG) >= minContrast {
+		return protocolRGB(0), mappedBG
+	}
+	return protocolRGB(0xffffff), mappedBG
 }
 
 // readable returns preferred when it has enough contrast against bg; otherwise
@@ -230,16 +287,21 @@ func contrastRatio(a, b int32) float64 {
 }
 
 func relativeLuminance(c int32) float64 {
-	r := channelLuminance(float64((c >> 16) & 0xff))
-	g := channelLuminance(float64((c >> 8) & 0xff))
-	b := channelLuminance(float64(c & 0xff))
+	r := channelLuminance[(c>>16)&0xff]
+	g := channelLuminance[(c>>8)&0xff]
+	b := channelLuminance[c&0xff]
 	return 0.2126*r + 0.7152*g + 0.0722*b
 }
 
-func channelLuminance(v float64) float64 {
-	v /= 255
-	if v <= 0.04045 {
-		return v / 12.92
+var channelLuminance = func() [256]float64 {
+	var luminance [256]float64
+	for i := range luminance {
+		v := float64(i) / 255
+		if v <= 0.04045 {
+			luminance[i] = v / 12.92
+		} else {
+			luminance[i] = math.Pow((v+0.055)/1.055, 2.4)
+		}
 	}
-	return math.Pow((v+0.055)/1.055, 2.4)
-}
+	return luminance
+}()

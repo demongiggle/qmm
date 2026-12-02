@@ -81,19 +81,14 @@ func (p *pane) vtCursor() vtCursor {
 }
 
 // vtColor translates a vt10x color into the protocol's color encoding.
-// vt10x reserves values at and above DefaultFG for default colors, stores
-// palette indexes below 256, and stores 24-bit RGB values as 0xRRGGBB. Very
-// dark RGB values are indistinguishable from palette indexes in vt10x, so they
-// retain their palette interpretation.
 func vtColor(c vt10x.Color) int32 {
-	switch {
-	case c >= vt10x.DefaultFG:
-		return protocol.ColorDefault
-	case c <= 0xff:
-		return int32(c)
-	default:
-		return protocol.RGBColor(int32(c>>16), int32(c>>8), int32(c))
+	if value, ok := c.RGB(); ok {
+		return protocolRGB(value)
 	}
+	if c <= 0xff {
+		return int32(c)
+	}
+	return protocol.ColorDefault
 }
 
 // vtSnapshot copies the pane's current vt10x screen and cursor position.

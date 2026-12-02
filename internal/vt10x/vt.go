@@ -71,6 +71,7 @@ type TerminalOption func(*TerminalInfo)
 type TerminalInfo struct {
 	history    Scrollback
 	w          io.Writer
+	colorQuery func(Color) (int32, bool)
 	cols, rows int
 }
 
@@ -82,6 +83,12 @@ func WithWriter(w io.Writer) TerminalOption {
 	return func(info *TerminalInfo) {
 		info.w = w
 	}
+}
+
+// WithColorQuery supplies packed RGB values for palette and default color queries.
+// It is called with a palette index, DefaultFG, or DefaultBG under the VT lock.
+func WithColorQuery(query func(Color) (int32, bool)) TerminalOption {
+	return func(info *TerminalInfo) { info.colorQuery = query }
 }
 
 func WithSize(cols, rows int) TerminalOption {

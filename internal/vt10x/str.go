@@ -77,48 +77,20 @@ func (t *State) handleSTR() {
 			}
 		case 8: // OSC 8 - hyperlink: ESC ] 8 ; params ; URI ST
 			t.setHyperlink(s)
-		case 10:
+		case 10, 11:
 			if len(s.args) < 2 {
 				break
 			}
-
+			color := DefaultFG
+			if d == 11 {
+				color = DefaultBG
+			}
 			c := s.argString(1, "")
-			p := &c
-			if p != nil && *p == "?" {
-				t.oscColorResponse(int(DefaultFG), 10)
-			} else if err := t.setColorName(int(DefaultFG), p); err != nil {
-				t.logf("invalid foreground color: %s\n", maybe(p))
-			} else {
-				// TODO: redraw
+			if c == "?" {
+				t.oscColorResponse(d, color)
+			} else if err := t.setColorName(int(color), &c); err != nil {
+				t.logf("invalid OSC %d color: %s\n", d, c)
 			}
-		case 11:
-			if len(s.args) < 2 {
-				break
-			}
-
-			c := s.argString(1, "")
-			p := &c
-			if p != nil && *p == "?" {
-				t.oscColorResponse(int(DefaultBG), 11)
-			} else if err := t.setColorName(int(DefaultBG), p); err != nil {
-				t.logf("invalid cursor color: %s\n", maybe(p))
-			} else {
-				// TODO: redraw
-			}
-		// case 12:
-		// if len(s.args) < 2 {
-		// 	break
-		// }
-
-		// c := s.argString(1, "")
-		// p := &c
-		// if p != nil && *p == "?" {
-		// 	t.oscColorResponse(int(DefaultCursor), 12)
-		// } else if err := t.setColorName(int(DefaultCursor), p); err != nil {
-		// 	t.logf("invalid background color: %s\n", p)
-		// } else {
-		// 	// TODO: redraw
-		// }
 		case 4: // color set
 			if len(s.args) < 3 {
 				break
@@ -133,7 +105,9 @@ func (t *State) handleSTR() {
 				j = s.arg(1, 0)
 			}
 			if p != nil && *p == "?" { // report
-				t.osc4ColorResponse(j)
+				if j >= 0 && j < 256 {
+					t.oscColorResponse(4, Color(j))
+				}
 			} else if err := t.setColorName(j, p); err != nil {
 				if !(d == 104 && len(s.args) <= 1) {
 					t.logf("invalid color j=%d, p=%s\n", j, maybe(p))
@@ -162,7 +136,7 @@ func (t *State) handleSTR() {
 }
 
 func (t *State) setColorName(j int, p *string) error {
-	if !between(j, 0, 1<<24) {
+	if (j < 0 || j >= 256) && Color(j) != DefaultFG && Color(j) != DefaultBG {
 		return fmt.Errorf("invalid color value %d", j)
 	}
 
@@ -175,7 +149,7 @@ func (t *State) setColorName(j int, p *string) error {
 		if err != nil {
 			return err
 		}
-		t.colorOverride[Color(j)] = Color(r<<16 | g<<8 | b)
+		t.colorOverride[Color(j)] = rgbColor(r, g, b)
 	}
 
 	return nil
@@ -220,38 +194,21 @@ func stripControlRunes(s string) string {
 	return s
 }
 
-func (t *State) oscColorResponse(j, num int) {
-	if j < 0 {
-		t.logf("failed to fetch osc color %d\n", j)
+func (t *State) oscColorResponse(command int, color Color) {
+	override, ok := t.colorOverride[color]
+	value, _ := override.RGB()
+	if !ok && t.colorQuery != nil {
+		value, ok = t.colorQuery(color)
+	}
+	if !ok {
 		return
 	}
-
-	k, ok := t.colorOverride[Color(j)]
-	if ok {
-		j = int(k)
+	r, g, b := (value>>16)&0xff, (value>>8)&0xff, value&0xff
+	if command == 4 {
+		fmt.Fprintf(t.w, "\033]4;%d;rgb:%02x%02x/%02x%02x/%02x%02x\007", color, r, r, g, g, b, b)
+	} else {
+		fmt.Fprintf(t.w, "\033]%d;rgb:%02x%02x/%02x%02x/%02x%02x\007", command, r, r, g, g, b, b)
 	}
-
-	r, g, b := rgb(j)
-	t.w.Write([]byte(fmt.Sprintf("\033]%d;rgb:%02x%02x/%02x%02x/%02x%02x\007", num, r, r, g, g, b, b)))
-}
-
-func (t *State) osc4ColorResponse(j int) {
-	if j < 0 {
-		t.logf("failed to fetch osc4 color %d\n", j)
-		return
-	}
-
-	k, ok := t.colorOverride[Color(j)]
-	if ok {
-		j = int(k)
-	}
-
-	r, g, b := rgb(j)
-	t.w.Write([]byte(fmt.Sprintf("\033]4;%d;rgb:%02x%02x/%02x%02x/%02x%02x\007", j, r, r, g, g, b, b)))
-}
-
-func rgb(j int) (r, g, b int) {
-	return (j >> 16) & 0xff, (j >> 8) & 0xff, j & 0xff
 }
 
 var (

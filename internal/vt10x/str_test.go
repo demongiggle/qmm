@@ -1,9 +1,50 @@
 package vt10x
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
+
+func TestOSCColorRepliesUsePaletteAndOverrides(t *testing.T) {
+	var replies bytes.Buffer
+	term := New(WithWriter(&replies), WithColorQuery(func(color Color) (int32, bool) {
+		switch color {
+		case DefaultFG:
+			return 0xcdd6f4, true
+		case DefaultBG:
+			return 0x1e1e2e, true
+		case Blue:
+			return 0x89b4fa, true
+		default:
+			return 0, false
+		}
+	}))
+	input := "\x1b]10;?\a\x1b]11;?\x1b\\\x1b]4;4;?\a\x1b]4;999;?\a" +
+		"\x1b]11;#000001\a\x1b]11;?\a\x1b]4;4;#123456\a\x1b]4;4;?\a" +
+		"\x1b]104;4\a\x1b]4;4;?\a"
+	if _, err := term.Write([]byte(input)); err != nil {
+		t.Fatal(err)
+	}
+	want := "\x1b]10;rgb:cdcd/d6d6/f4f4\a\x1b]11;rgb:1e1e/1e1e/2e2e\a" +
+		"\x1b]4;4;rgb:8989/b4b4/fafa\a\x1b]11;rgb:0000/0000/0101\a" +
+		"\x1b]4;4;rgb:1212/3434/5656\a\x1b]4;4;rgb:8989/b4b4/fafa\a"
+	if got := replies.String(); got != want {
+		t.Fatalf("color replies = %q, want %q", got, want)
+	}
+	if bg, ok := term.Cell(0, 0).BG.RGB(); !ok || bg != 1 {
+		t.Errorf("OSC background = %#06x, explicit RGB = %t", bg, ok)
+	}
+
+	replies.Reset()
+	term = New(WithWriter(&replies))
+	if _, err := term.Write([]byte("\x1b]10;?\a\x1b]11;?\a\x1b]4;4;?\a")); err != nil {
+		t.Fatal(err)
+	}
+	if replies.Len() != 0 {
+		t.Errorf("unknown colors produced replies %q", replies.String())
+	}
+}
 
 func TestSTRParse(t *testing.T) {
 	var str strEscape
