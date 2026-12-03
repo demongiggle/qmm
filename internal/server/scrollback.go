@@ -8,7 +8,7 @@ import (
 )
 
 // scrollbackLimit is the number of scrolled-off lines kept per pane. Lines
-// are trimmed of trailing blank cells before they enter the ring, so the
+// with hard endings are trimmed of trailing blank cells, so the
 // memory cost is proportional to the text actually on screen.
 const scrollbackLimit = 2000
 
@@ -24,7 +24,8 @@ type copyCell struct {
 }
 
 type copyLine struct {
-	cells []copyCell
+	cells   []copyCell
+	wrapped bool // continues onto the next row
 }
 
 func blankCopyCell() copyCell {
@@ -46,20 +47,25 @@ func blankCopyLine(cols int) copyLine {
 // skipped and trailing whitespace is removed, like tmux's copy-selection.
 func (l copyLine) text() string {
 	var sb strings.Builder
-	last := -1
-	for _, c := range l.cells {
-		if c.Ch == 0 {
-			continue
-		}
-		sb.WriteRune(c.Ch)
-		if c.Ch != ' ' {
-			last = sb.Len()
+	writeCopyCells(&sb, l.cells, true)
+	return sb.String()
+}
+
+func writeCopyCells(sb *strings.Builder, cells []copyCell, trimEnd bool) {
+	if trimEnd {
+		for len(cells) > 0 {
+			ch := cells[len(cells)-1].Ch
+			if ch != ' ' && ch != 0 {
+				break
+			}
+			cells = cells[:len(cells)-1]
 		}
 	}
-	if last < 0 {
-		return ""
+	for _, c := range cells {
+		if c.Ch != 0 {
+			sb.WriteRune(c.Ch)
+		}
 	}
-	return sb.String()[:last]
 }
 
 // colForRune maps a rune index in text() back to the buffer column that rune
@@ -87,6 +93,9 @@ func (l copyLine) colForRune(n int) int {
 // trimmedCopyLine removes trailing blank cells but keeps at least one cell so
 // the line still has a defined width.
 func trimmedCopyLine(l copyLine) copyLine {
+	if l.wrapped {
+		return l
+	}
 	width := len(l.cells)
 	for width > 1 {
 		c := l.cells[width-1]

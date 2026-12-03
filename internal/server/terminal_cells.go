@@ -105,7 +105,7 @@ func (p *pane) vtSnapshot() ([]copyLine, int, int) {
 func snapshotRow(grid vt10x.CellGrid, y, cols int) copyLine {
 	cells := make([]copyCell, cols)
 	projectVTRow(grid, y, cols, cols, func(x int, cell copyCell) { cells[x] = cell })
-	return copyLine{cells: cells}
+	return copyLine{cells: cells, wrapped: grid.RowWrapped(y)}
 }
 
 func (p *pane) snapshotLocked() ([]copyLine, int, int) {

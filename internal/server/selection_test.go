@@ -1,10 +1,38 @@
 package server
 
 import (
+	"io"
 	"testing"
 
 	"github.com/demongiggle/qmm/internal/protocol"
 )
+
+func TestCopyAcrossWrappedRows(t *testing.T) {
+	p := &pane{}
+	p.initTerminal(5, 2)
+	// "one  " wraps into "two34". The full-width second row ends
+	// with an explicit newline. Both rows eventually enter history.
+	if _, err := io.WriteString(p.vt, "one  two34\r\n\r\nabcdef"); err != nil {
+		t.Fatal(err)
+	}
+	lines := p.copyBuffer()
+	for _, tc := range []struct {
+		name       string
+		kind       selectionKind
+		start, end copyPoint
+		want       string
+	}{
+		{"reverse character selection", selectionChar, copyPoint{4, 0}, copyPoint{0, 1}, "ne  two34\n\nabcdef"},
+		{"whole rows", selectionLine, copyPoint{0, 1}, copyPoint{4, 0}, "one  two34\n\nabcdef"},
+		{"rectangle", selectionRect, copyPoint{0, 0}, copyPoint{4, 2}, "one\ntwo\n\nabc\nf"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := selectionText(lines, tc.kind, tc.start, tc.end); got != tc.want {
+				t.Errorf("copied %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestReverseSelectionAcrossWideCharacter(t *testing.T) {
 	for _, tc := range []struct {

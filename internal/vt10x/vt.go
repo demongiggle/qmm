@@ -29,6 +29,9 @@ type CellGrid interface {
 	// Cell returns the glyph containing the character code, foreground color, and
 	// background color at position (x, y) relative to the top left of the terminal.
 	Cell(x, y int) Glyph
+
+	// RowWrapped reports whether output continued past the right margin onto the next row.
+	RowWrapped(y int) bool
 }
 
 // Scrollback receives history events under the VT lock. AppendRow must

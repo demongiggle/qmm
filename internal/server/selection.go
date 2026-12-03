@@ -79,14 +79,7 @@ func selectionText(lines []copyLine, kind selectionKind, anchor, cursor copyPoin
 	a, b := orderedPoints(anchor, cursor)
 	a.line = clampInt(a.line, 0, len(lines)-1)
 	b.line = clampInt(b.line, 0, len(lines)-1)
-	if kind == selectionLine {
-		parts := make([]string, 0, b.line-a.line+1)
-		for line := a.line; line <= b.line; line++ {
-			parts = append(parts, lines[line].text())
-		}
-		return strings.Join(parts, "\n")
-	}
-	var parts []string
+	var text strings.Builder
 	for line := a.line; line <= b.line; line++ {
 		cells := lines[line].cells
 		lo, hi := 0, len(cells)-1
@@ -107,11 +100,11 @@ func selectionText(lines []copyLine, kind selectionKind, anchor, cursor copyPoin
 		}
 		lo = clampInt(lo, 0, len(cells))
 		hi = clampInt(hi, lo-1, len(cells)-1)
-		if hi < lo {
-			parts = append(parts, "")
-			continue
+		continues := line < b.line && lines[line].wrapped && kind != selectionRect
+		writeCopyCells(&text, cells[lo:hi+1], !continues)
+		if line < b.line && !continues {
+			text.WriteByte('\n')
 		}
-		parts = append(parts, copyLine{cells: cells[lo : hi+1]}.text())
 	}
-	return strings.Join(parts, "\n")
+	return text.String()
 }

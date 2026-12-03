@@ -163,6 +163,10 @@ func (t *State) Cell(x, y int) Glyph {
 	return cell
 }
 
+func (t *State) RowWrapped(y int) bool {
+	return t.lines[y][t.cols-1].Mode&attrWrap != 0
+}
+
 // Cursor returns the current position of the cursor.
 func (t *State) Cursor() Cursor {
 	return t.cur
