@@ -35,9 +35,9 @@ It is an early, deliberately small implementation focused on the essentials.
 
 ![qmm demo: multi-pane, multi-window and floating zoom](assets/demo.gif)
 
-A 34-second real recording: every pane is running something live.
+A 36-second real recording: every pane is running something live.
 
-- Left pane: `btop` with live CPU / memory / network graphs.
+- Left pane: `htop` with live CPU / memory process view.
 - Top-right pane: scrolling color log tail.
 - Bottom-right small pane: `cmatrix -r` rainbow — this is the pane that gets zoomed.
 - Second window: `htop`, switched with `Ctrl-a` `n` / `p`.
