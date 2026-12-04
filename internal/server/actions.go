@@ -170,12 +170,8 @@ func (s *Server) focusAt(x, y int) {
 	}
 }
 
-func (s *Server) selectWindow(i int) {
-	if _, ok := s.sess.windows[i]; !ok {
-		return
-	}
-	if s.sess.active != i {
-		s.sess.setActiveWindow(i)
+func (s *Server) selectWindow(number int) {
+	if s.sess.windows.activate(s.sess.windowAt(number)) {
 		s.broadcast()
 	}
 }
@@ -273,38 +269,15 @@ func (s *Server) togglePaneZoom(paneID int) {
 }
 
 func (s *Server) cycleWindow(delta int) {
-	idxs := s.sess.sortedWindowIndices()
-	if len(idxs) < 2 {
-		return
+	if s.sess.windows.cycle(delta) {
+		s.broadcast()
 	}
-	pos := 0
-	for i, i2 := range idxs {
-		if i2 == s.sess.active {
-			pos = i
-			break
-		}
-	}
-	pos = (pos + delta + len(idxs)) % len(idxs)
-	s.sess.setActiveWindow(idxs[pos])
-	s.broadcast()
 }
 
-// lastWindow switches back to the window that was active immediately before
-// the current one (tmux last-window, prefix+l). Because every switch records
-// the previous window, pressing l twice toggles between the two windows. A
-// stale pointer — the last window's panes all exited in the meantime — is
-// cleared so the chord becomes an accepted no-op.
 func (s *Server) lastWindow() {
-	if s.sess.last < 0 || s.sess.last == s.sess.active {
-		return
+	if s.sess.windows.activate(s.sess.windows.last) {
+		s.broadcast()
 	}
-	i := s.sess.last
-	if _, ok := s.sess.windows[i]; !ok {
-		s.sess.last = -1
-		return
-	}
-	s.sess.setActiveWindow(i)
-	s.broadcast()
 }
 
 func (s *Server) resizePane(direction uint8, delta int) {

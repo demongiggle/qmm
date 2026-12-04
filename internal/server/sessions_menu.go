@@ -30,7 +30,7 @@ func (s *Server) sessionName() string {
 func (s *Server) sessionInfo() protocol.SessionInfo {
 	var wins, panes int
 	if s.sess != nil {
-		wins = len(s.sess.windows)
+		wins = len(s.sess.windows.ordered)
 		panes = len(s.sess.panes)
 	}
 	created := s.createdAt.Unix()

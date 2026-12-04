@@ -406,13 +406,13 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 		}
 	}
 	mvHasTarget := mv != nil && mv.hasTarget
-	for _, idx := range s.sortedWindowIndices() {
-		ww := s.windows[idx]
+	for _, ww := range s.windows.ordered {
+		idx := ww.displayNumber()
 		label := fmt.Sprintf(" %d:%s", idx, ww.name)
 		if ww.frozen {
 			label = fmt.Sprintf(" %d:[F] %s", idx, ww.name)
 		}
-		isActive := idx == s.active
+		isActive := ww == s.activeWindow()
 		if isActive {
 			label += "*"
 			if ww.zoomed {

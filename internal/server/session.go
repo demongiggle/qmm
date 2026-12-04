@@ -36,7 +36,8 @@ type pane struct {
 
 // window is a tab inside the session, holding a split tree of panes.
 type window struct {
-	index      int
+	id         windowID
+	number     int
 	tree       *layout.Tree
 	activePane int
 	zoomed     bool
@@ -49,12 +50,8 @@ type window struct {
 
 // session is one qmm session: a named set of windows.
 type session struct {
-	name    string
-	windows map[int]*window
-	active  int
-	// last is the window active before the current one (-1 when unknown).
-	// prefix+l (last-window) toggles back to it.
-	last        int
+	name        string
+	windows     windowList
 	nextPaneID  int
 	panes       map[int]*pane
 	settings    settingsState
@@ -76,21 +73,10 @@ func (s *session) sessionName() string {
 
 func newSession() *session {
 	s := &session{
-		windows:  map[int]*window{},
 		panes:    map[int]*pane{},
 		settings: defaultSettings(),
-		last:     -1,
 	}
 	return s
-}
-
-func (s *session) sortedWindowIndices() []int {
-	idx := make([]int, 0, len(s.windows))
-	for i := range s.windows {
-		idx = append(idx, i)
-	}
-	sort.Ints(idx)
-	return idx
 }
 
 // windowPaneIDs returns a window's live pane IDs in creation order. Pane IDs
@@ -103,34 +89,6 @@ func (s *session) windowPaneIDs(w *window) []int {
 	ids := w.tree.Panes()
 	sort.Ints(ids)
 	return ids
-}
-
-func (s *session) activeWindow() *window { return s.windows[s.active] }
-
-// setActiveWindow switches the active window and records the previous one so
-// last-window (prefix+l) can toggle back. Every window switch goes through
-// here: explicit selection, cycling, and new-window creation. The automatic
-// fallback after a window's last pane exits keeps its own direct assignment
-// because the window it would record as "last" was just deleted.
-func (s *session) setActiveWindow(idx int) {
-	if _, ok := s.windows[idx]; !ok {
-		return
-	}
-	if idx != s.active {
-		s.last = s.active
-	}
-	s.active = idx
-}
-
-// lowestFreeIndex returns the smallest non-negative unused window index.
-func (s *session) lowestFreeIndex() int {
-	i := 0
-	for {
-		if _, ok := s.windows[i]; !ok {
-			return i
-		}
-		i++
-	}
 }
 
 // fgInfo inspects the foreground process group of the pane's PTY and returns
@@ -353,17 +311,13 @@ func (p *pane) kill() {
 // newWindow creates and activates a fresh window with one pane. Its shell
 // starts in the active pane's working directory, matching splits.
 func (s *session) newWindow(cols, rows int) (*window, error) {
-	idx := s.lowestFreeIndex()
-	w := &window{index: idx, name: "qmm"}
 	p, err := s.spawnPane(s.activePaneCWD(), cols, rows)
 	if err != nil {
 		return nil, err
 	}
-	w.tree = layout.New(p.id)
-	w.activePane = p.id
-	s.windows[idx] = w
-	s.setActiveWindow(idx)
-	w.name = fmt.Sprintf("window %d", idx)
+	w := &window{tree: layout.New(p.id), activePane: p.id}
+	s.windows.add(w)
+	w.name = fmt.Sprintf("window %d", w.number)
 	if s.opts().autoNameWindows() {
 		if n, _ := fgInfo(p); n != "" {
 			w.name = n

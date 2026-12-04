@@ -21,9 +21,9 @@ func newMovePaneTestServer(cols, rows int) (*Server, *clientConn) {
 	s.sess.panes[4] = p4
 	s.sess.nextPaneID = 5
 
-	s.sess.windows[0].name = "win0"
-	s.sess.windows[1] = &window{index: 1, tree: layout.New(3), activePane: 3, name: "win1"}
-	s.sess.windows[2] = &window{index: 2, tree: layout.New(4), activePane: 4, name: "win2"}
+	s.sess.windowAt(0).name = "win0"
+	s.sess.windows.insert(1, &window{tree: layout.New(3), activePane: 3, name: "win1"})
+	s.sess.windows.insert(2, &window{tree: layout.New(4), activePane: 4, name: "win2"})
 	s.relayout()
 	return s, c
 }
@@ -62,7 +62,7 @@ func TestPrefixMoveModeCyclesPreviewsAndCommits(t *testing.T) {
 	writePaneText(t, s, 2, "PANE-TWO-STAY")
 	writePaneText(t, s, 3, "WIN1-ORIGINAL")
 	writePaneText(t, s, 4, "WIN2-ORIGINAL")
-	s.sess.windows[0].activePane = 1
+	s.sess.windowAt(0).activePane = 1
 	s.broadcast()
 
 	// Enter move mode: previews next window (win 1) with pane 1 inserted.
@@ -70,7 +70,7 @@ func TestPrefixMoveModeCyclesPreviewsAndCommits(t *testing.T) {
 	if c.paneMove == nil || c.paneMove.mode != paneMoveKeyboard || c.paneMove.targetWindow != 1 {
 		t.Fatalf("paneMove = %+v, want keyboard targeting window 1", c.paneMove)
 	}
-	if s.sess.active != 0 || !s.sess.windows[0].tree.Has(1) || s.sess.windows[1].tree.Has(1) {
+	if s.sess.activeWindow().displayNumber() != 0 || !s.sess.windowAt(0).tree.Has(1) || s.sess.windowAt(1).tree.Has(1) {
 		t.Fatal("entering move mode mutated session state before confirm")
 	}
 	// Preview shows win1's original pane + moving pane 1, with banner and status hint.
@@ -114,17 +114,17 @@ func TestPrefixMoveModeCyclesPreviewsAndCommits(t *testing.T) {
 	if c.paneMove != nil {
 		t.Fatal("paneMove remained open after Enter")
 	}
-	if s.sess.active != 2 || s.sess.last != 0 {
-		t.Fatalf("active=%d last=%d, want active=2 last=0", s.sess.active, s.sess.last)
+	if s.sess.activeWindow().displayNumber() != 2 || s.sess.windows.last.displayNumber() != 0 {
+		t.Fatalf("active=%d last=%d, want active=2 last=0", s.sess.activeWindow().displayNumber(), s.sess.windows.last.displayNumber())
 	}
-	if s.sess.windows[0].tree.Has(1) || s.sess.windows[0].activePane != 2 {
-		t.Fatalf("source window 0 state wrong: has1=%v active=%d", s.sess.windows[0].tree.Has(1), s.sess.windows[0].activePane)
+	if s.sess.windowAt(0).tree.Has(1) || s.sess.windowAt(0).activePane != 2 {
+		t.Fatalf("source window 0 state wrong: has1=%v active=%d", s.sess.windowAt(0).tree.Has(1), s.sess.windowAt(0).activePane)
 	}
-	if !s.sess.windows[2].tree.Has(1) || !s.sess.windows[2].tree.Has(4) || s.sess.windows[2].activePane != 1 {
-		t.Fatalf("target window 2 state wrong: panes=%v active=%d", s.sess.windows[2].tree.Panes(), s.sess.windows[2].activePane)
+	if !s.sess.windowAt(2).tree.Has(1) || !s.sess.windowAt(2).tree.Has(4) || s.sess.windowAt(2).activePane != 1 {
+		t.Fatalf("target window 2 state wrong: panes=%v active=%d", s.sess.windowAt(2).tree.Panes(), s.sess.windowAt(2).activePane)
 	}
 	// Window 2 was 80x23 (wide), so auto-split chose vertical (side-by-side).
-	borders := s.sess.windows[2].tree.Borders(s.contentRect())
+	borders := s.sess.windowAt(2).tree.Borders(s.contentRect())
 	if len(borders) != 1 || !borders[0].Vertical {
 		t.Fatalf("expected vertical auto-split in 80x23 window, got borders %+v", borders)
 	}
@@ -137,15 +137,15 @@ func TestPrefixMoveAutoSplitHorizontalOnTallPane(t *testing.T) {
 	p5 := &pane{id: 5}
 	p5.initTerminal(39, 23)
 	s.sess.panes[5] = p5
-	s.sess.windows[1].tree.Split(3, 5, layout.Vertical)
-	s.sess.windows[1].activePane = 5
-	s.sess.windows[1].zoomed = true // should unzoom on commit
+	s.sess.windowAt(1).tree.Split(3, 5, layout.Vertical)
+	s.sess.windowAt(1).activePane = 5
+	s.sess.windowAt(1).zoomed = true // should unzoom on commit
 	s.relayout()
 
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte{prefixByte, 'm'}}})
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\r")}})
 
-	w1 := s.sess.windows[1]
+	w1 := s.sess.windowAt(1)
 	if w1.zoomed {
 		t.Fatal("target window should be unzoomed after moving a pane into it")
 	}
@@ -162,9 +162,7 @@ func TestPrefixMoveAutoSplitHorizontalOnTallPane(t *testing.T) {
 func TestMoveLastPaneClosesEmptySourceWindow(t *testing.T) {
 	s, c := newMovePaneTestServer(80, 24)
 	// Switch to window 1 (sole pane 3) and move it to window 2.
-	s.sess.setActiveWindow(1)
-	s.sess.last = 0
-	s.broadcast()
+	s.selectWindow(1)
 
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte{prefixByte, 'm'}}})
 	if c.paneMove == nil || c.paneMove.targetWindow != 2 {
@@ -172,17 +170,17 @@ func TestMoveLastPaneClosesEmptySourceWindow(t *testing.T) {
 	}
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\r")}})
 
-	if _, exists := s.sess.windows[1]; exists {
+	if s.sess.windowAt(1) != nil {
 		t.Fatal("empty source window 1 was not removed")
 	}
-	if s.sess.active != 2 {
-		t.Fatalf("active window = %d, want 2", s.sess.active)
+	if s.sess.activeWindow().displayNumber() != 2 {
+		t.Fatalf("active window = %d, want 2", s.sess.activeWindow().displayNumber())
 	}
-	if s.sess.last == 1 {
+	if s.sess.windows.last.displayNumber() == 1 {
 		t.Fatal("session.last should not point to deleted window 1")
 	}
-	if !s.sess.windows[2].tree.Has(3) || s.sess.windows[2].activePane != 3 {
-		t.Fatalf("window 2 panes = %v active = %d, want pane 3 active", s.sess.windows[2].tree.Panes(), s.sess.windows[2].activePane)
+	if !s.sess.windowAt(2).tree.Has(3) || s.sess.windowAt(2).activePane != 3 {
+		t.Fatalf("window 2 panes = %v active = %d, want pane 3 active", s.sess.windowAt(2).tree.Panes(), s.sess.windowAt(2).activePane)
 	}
 }
 
@@ -196,7 +194,7 @@ func TestPrefixMoveCancelRestoresView(t *testing.T) {
 	if c.paneMove != nil {
 		t.Fatal("Esc did not cancel move mode")
 	}
-	if s.sess.active != 0 || !s.sess.windows[0].tree.Has(1) {
+	if s.sess.activeWindow().displayNumber() != 0 || !s.sess.windowAt(0).tree.Has(1) {
 		t.Fatal("cancelled move modified session state")
 	}
 }
@@ -204,7 +202,7 @@ func TestPrefixMoveCancelRestoresView(t *testing.T) {
 func TestPrefixMoveToNewWindow(t *testing.T) {
 	// Single window with 2 panes: prefix+m previews +new directly.
 	s, c := newHelpServer(80, 24)
-	s.sess.windows[0].activePane = 2
+	s.sess.windowAt(0).activePane = 2
 	s.relayout()
 
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte{prefixByte, 'm'}}})
@@ -216,15 +214,15 @@ func TestPrefixMoveToNewWindow(t *testing.T) {
 	}
 
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\r")}})
-	if len(s.sess.windows) != 2 || s.sess.active != 1 {
-		t.Fatalf("windows=%d active=%d, want 2 windows with active=1", len(s.sess.windows), s.sess.active)
+	if len(s.sess.windows.ordered) != 2 || s.sess.activeWindow().displayNumber() != 1 {
+		t.Fatalf("windows=%d active=%d, want 2 windows with active=1", len(s.sess.windows.ordered), s.sess.activeWindow().displayNumber())
 	}
-	if !s.sess.windows[1].tree.Has(2) || s.sess.windows[0].tree.Has(2) {
-		t.Fatalf("pane 2 not moved cleanly: w0=%v w1=%v", s.sess.windows[0].tree.Panes(), s.sess.windows[1].tree.Panes())
+	if !s.sess.windowAt(1).tree.Has(2) || s.sess.windowAt(0).tree.Has(2) {
+		t.Fatalf("pane 2 not moved cleanly: w0=%v w1=%v", s.sess.windowAt(0).tree.Panes(), s.sess.windowAt(1).tree.Panes())
 	}
 
 	// Now window 1 has 1 pane; remove window 0 so only 1 window with 1 pane exists.
-	delete(s.sess.windows, 0)
+	s.sess.windows.remove(s.sess.windowAt(0), nil)
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte{prefixByte, 'm'}}})
 	if c.paneMove != nil {
 		t.Fatal("prefix+m should not open when only one window with one pane exists")
@@ -279,8 +277,8 @@ func TestMouseMovePreviewClearsSelectionKeepsTabPositionsAndCommits(t *testing.T
 	if c.paneMove != nil {
 		t.Fatal("paneMove remained open after mouse commit")
 	}
-	if s.sess.active != 1 || !s.sess.windows[1].tree.Has(1) || s.sess.windows[0].tree.Has(1) {
-		t.Fatalf("commit state wrong: active=%d w0=%v w1=%v", s.sess.active, s.sess.windows[0].tree.Panes(), s.sess.windows[1].tree.Panes())
+	if s.sess.activeWindow().displayNumber() != 1 || !s.sess.windowAt(1).tree.Has(1) || s.sess.windowAt(0).tree.Has(1) {
+		t.Fatalf("commit state wrong: active=%d w0=%v w1=%v", s.sess.activeWindow().displayNumber(), s.sess.windowAt(0).tree.Panes(), s.sess.windowAt(1).tree.Panes())
 	}
 }
 
@@ -304,7 +302,7 @@ func TestMouseMoveCancelAndInterruption(t *testing.T) {
 		t.Fatal("keyboard input did not interrupt mouse pane-move preview")
 	}
 	s.handleClientMessage(clientMsg{c, drop})
-	if s.sess.active != 0 || !s.sess.windows[0].tree.Has(1) {
+	if s.sess.activeWindow().displayNumber() != 0 || !s.sess.windowAt(0).tree.Has(1) {
 		t.Fatal("drop committed after the preview was interrupted")
 	}
 }
@@ -320,7 +318,7 @@ func TestMouseMoveDragLeavesCopyMode(t *testing.T) {
 		t.Fatalf("initial mouse preview: copy mode = %+v, pane move = %+v", c.copyMode, c.paneMove)
 	}
 	s.handleClientMessage(clientMsg{c, protocol.ActionMovePaneCommit{PaneID: 1, TargetWindow: 1}})
-	if s.sess.active != 1 || !s.sess.windows[1].tree.Has(1) {
+	if s.sess.activeWindow().displayNumber() != 1 || !s.sess.windowAt(1).tree.Has(1) {
 		t.Fatal("drop did not move the pane into window 1")
 	}
 }

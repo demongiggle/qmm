@@ -2,102 +2,11 @@ package server
 
 import "github.com/demongiggle/qmm/internal/protocol"
 
-// windowTabDrag tracks a status-bar tab drag for one client. The source window
-// is kept by identity so a concurrent reorder cannot make a stale numeric index
-// move the wrong window.
+// windowTabDrag tracks a status-bar tab drag for one client. The source ID
+// lets the server detect a closed window even after its number is reused.
 type windowTabDrag struct {
-	source *window
+	source windowID
 	slot   int
-}
-
-// windowOrder returns the current windows in their displayed/numeric order.
-func (s *session) windowOrder() []*window {
-	idxs := s.sortedWindowIndices()
-	order := make([]*window, 0, len(idxs))
-	for _, idx := range idxs {
-		if w := s.windows[idx]; w != nil {
-			order = append(order, w)
-		}
-	}
-	return order
-}
-
-// hasWindow reports whether w still belongs to the session.
-func (s *session) hasWindow(w *window) bool {
-	if w == nil {
-		return false
-	}
-	for _, cur := range s.windows {
-		if cur == w {
-			return true
-		}
-	}
-	return false
-}
-
-// sameWindowOrder compares two orders by window identity.
-func sameWindowOrder(a, b []*window) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// setWindowOrder installs order as the dense 0..N-1 window numbering. It
-// returns false for an invalid or unchanged order. Active and last window
-// pointers are remapped by identity so a move does not change which window is
-// selected.
-func (s *session) setWindowOrder(order []*window) bool {
-	if s == nil || len(order) != len(s.windows) || len(order) == 0 {
-		return false
-	}
-	seen := make(map[*window]bool, len(order))
-	for i, w := range order {
-		if w == nil || seen[w] || (w.frozen && i != w.index) {
-			return false
-		}
-		seen[w] = true
-	}
-	for _, w := range s.windows {
-		if !seen[w] {
-			return false
-		}
-	}
-
-	old := s.windowOrder()
-	if sameWindowOrder(old, order) {
-		return false
-	}
-
-	oldActive := s.windows[s.active]
-	oldLast := s.windows[s.last]
-
-	windows := make(map[int]*window, len(order))
-	for i, w := range order {
-		windows[i] = w
-		w.index = i
-	}
-
-	active := 0
-	last := -1
-	for i, w := range order {
-		if w == oldActive {
-			active = i
-		}
-		if w == oldLast {
-			last = i
-		}
-	}
-
-	s.windows = windows
-	s.active = active
-	s.last = last
-	return true
 }
 
 // commitWindowOrder installs a changed order and resets state that depends on
@@ -109,6 +18,9 @@ func (s *Server) commitWindowOrder(order []*window) bool {
 	for c := range s.clients {
 		s.closeWindowGoto(c)
 		c.windowDrag = nil
+		if c.paneMove != nil {
+			c.closeOverlay(overlayMovePane)
+		}
 	}
 	s.needFull = true
 	s.broadcast()
@@ -152,11 +64,11 @@ func (s *Server) windowDragStart(c *clientConn, index, slot int) {
 	if c == nil || s.sess == nil || c.windowDrag != nil {
 		return
 	}
-	w := s.sess.windows[index]
+	w := s.sess.windowAt(index)
 	if w == nil || w.frozen {
 		return
 	}
-	c.windowDrag = &windowTabDrag{source: w, slot: clampWindowSlot(slot, len(s.sess.windows))}
+	c.windowDrag = &windowTabDrag{source: w.id, slot: clampWindowSlot(slot, len(s.sess.windows.ordered))}
 	c.forceFull = true
 	s.broadcast()
 }
@@ -166,7 +78,7 @@ func (s *Server) windowDragUpdate(c *clientConn, slot int) {
 	if c == nil || c.windowDrag == nil || s.sess == nil {
 		return
 	}
-	slot = clampWindowSlot(slot, len(s.sess.windows))
+	slot = clampWindowSlot(slot, len(s.sess.windows.ordered))
 	if slot == c.windowDrag.slot {
 		return
 	}
@@ -187,7 +99,7 @@ func (s *Server) windowDragEnd(c *clientConn, slot int) {
 	order := s.sess.windowOrder()
 	sourcePos := -1
 	for i, w := range order {
-		if w == drag.source {
+		if w.id == drag.source {
 			sourcePos = i
 			break
 		}
@@ -203,13 +115,13 @@ func (s *Server) windowDragEnd(c *clientConn, slot int) {
 	}
 	reordered := make([]*window, 0, len(order))
 	for _, w := range order {
-		if w != drag.source {
+		if w.id != drag.source {
 			reordered = append(reordered, w)
 		}
 	}
 	reordered = append(reordered, nil)
 	copy(reordered[slot+1:], reordered[slot:])
-	reordered[slot] = drag.source
+	reordered[slot] = order[sourcePos]
 	if !s.commitWindowOrder(reordered) {
 		c.forceFull = true
 		s.broadcast()

@@ -49,7 +49,7 @@ func (c *clientConn) cancelFrozenWindowInteractions() {
 
 func (s *Server) blocksInteractiveShutdown(c *clientConn) bool {
 	if s.sess != nil {
-		for _, w := range s.sess.windows {
+		for _, w := range s.sess.windows.ordered {
 			if w.frozen {
 				c.enqueue(protocol.Notice{Text: "qmm: thaw frozen windows before closing the session"})
 				return true

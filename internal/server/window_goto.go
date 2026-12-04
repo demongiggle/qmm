@@ -2,7 +2,6 @@ package server
 
 import (
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/demongiggle/qmm/internal/protocol"
@@ -18,7 +17,7 @@ const windowGotoTimeout = ambiguousDigitTimeout
 // openWindowGoto begins a numeric window jump (prefix+0..9). The first digit
 // is appended immediately, so single-digit windows switch without a delay.
 func (s *Server) openWindowGoto(c *clientConn, digit int) {
-	if s.sess == nil || len(s.sess.windows) == 0 {
+	if s.sess == nil || len(s.sess.windows.ordered) == 0 {
 		return
 	}
 	c.openOverlay(overlayWindowGoto)
@@ -30,13 +29,13 @@ func (s *Server) openWindowGoto(c *clientConn, digit int) {
 // or arms the timeout while a longer window index still starts with it.
 func (s *Server) appendWindowGotoDigit(c *clientConn, digit int) {
 	next := c.windowGotoInput + strconv.Itoa(digit)
-	if s.sess == nil || !s.sess.windowNumberHasPrefix(next) {
+	if s.sess == nil || !s.sess.windowNumberHasPrefix(next, false) {
 		c.enqueue(protocol.Notice{Text: "qmm: invalid window number"})
 		s.closeWindowGoto(c)
 		return
 	}
 	c.windowGotoInput = next
-	if s.sess.windowNumberHasLongerMatch(next) {
+	if s.sess.windowNumberHasPrefix(next, true) {
 		c.windowGotoDeadline = time.Now().Add(windowGotoTimeout)
 		return
 	}
@@ -52,7 +51,7 @@ func (s *Server) commitWindowGoto(c *clientConn) {
 	input := c.windowGotoInput
 	s.closeWindowGoto(c)
 	n, err := strconv.Atoi(input)
-	if err != nil || s.sess == nil || s.sess.windows[n] == nil {
+	if err != nil || s.sess == nil || s.sess.windowAt(n) == nil {
 		c.enqueue(protocol.Notice{Text: "qmm: invalid window number"})
 		return
 	}
@@ -109,26 +108,4 @@ func (s *Server) consumeWindowGotoInput(c *clientConn, data []byte) bool {
 		return false
 	}
 	return true
-}
-
-// windowNumberHasPrefix reports whether any window index starts with prefix.
-func (s *session) windowNumberHasPrefix(prefix string) bool {
-	for i := range s.windows {
-		if strings.HasPrefix(strconv.Itoa(i), prefix) {
-			return true
-		}
-	}
-	return false
-}
-
-// windowNumberHasLongerMatch reports whether a longer window index also starts
-// with prefix, making the typed number ambiguous.
-func (s *session) windowNumberHasLongerMatch(prefix string) bool {
-	for i := range s.windows {
-		n := strconv.Itoa(i)
-		if n != prefix && strings.HasPrefix(n, prefix) {
-			return true
-		}
-	}
-	return false
 }

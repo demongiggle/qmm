@@ -112,7 +112,7 @@ func (s *Server) relayout() {
 // the background of a zoom. Its dimensions already exclude the status bar.
 func (s *session) relayout(cols, rows int) {
 	area := layout.Rect{W: cols, H: rows}
-	for _, w := range s.windows {
+	for _, w := range s.windows.ordered {
 		g := w.committedGeometry(area)
 		for id, r := range g.splitRects() {
 			if p := s.panes[id]; p != nil {

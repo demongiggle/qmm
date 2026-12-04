@@ -202,7 +202,7 @@ func TestSaveCurrentLayoutCapturesLiveCommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn sleep: %v", err)
 	}
-	w := s.sess.windows[0]
+	w := s.sess.windowAt(0)
 	delete(s.sess.panes, w.activePane)
 	w.tree = layout.New(p.id)
 	w.activePane = p.id
@@ -233,10 +233,10 @@ func newLayoutTestServer(t *testing.T) (*Server, *clientConn) {
 	s, c := newHelpServer(80, 24)
 	s.sess = newSession()
 	s.sess.name = "default"
-	s.sess.windows[0] = &window{index: 0, tree: layout.New(1), activePane: 1, name: "orig"}
+	s.sess.windows.add(&window{tree: layout.New(1), activePane: 1, name: "orig"})
 	s.sess.panes[1] = &pane{id: 1, vt: vt10x.New(vt10x.WithSize(80, 23))}
-	s.sess.active = 0
-	s.sess.last = -1
+	s.sess.windows.activate(s.sess.windowAt(0))
+
 	s.sess.nextPaneID = 2
 	s.sess.exitCh = make(chan int, 16)
 	s.layoutsPath = filepath.Join(t.TempDir(), "layouts.toml")
@@ -278,15 +278,15 @@ func TestRestoreLayoutCreatesNewWindowAndRunsCommands(t *testing.T) {
 	if err := s.restoreLayout(c, l); err != nil {
 		t.Fatalf("restoreLayout: %v", err)
 	}
-	if _, ok := s.sess.windows[0]; !ok {
+	if s.sess.windowAt(0) == nil {
 		t.Fatal("original window was removed")
 	}
-	w, ok := s.sess.windows[1]
-	if !ok {
+	w := s.sess.windowAt(1)
+	if w == nil {
 		t.Fatal("restored window not created")
 	}
-	if s.sess.active != 1 {
-		t.Fatalf("active window = %d, want 1", s.sess.active)
+	if s.sess.activeWindow().displayNumber() != 1 {
+		t.Fatalf("active window = %d, want 1", s.sess.activeWindow().displayNumber())
 	}
 	if w.name != "dev" || !w.pinnedName {
 		t.Fatalf("restored window = name:%q pinned:%v, want dev/true", w.name, w.pinnedName)
@@ -322,7 +322,7 @@ func TestRestoreLayoutRejectsInvalidSpecBeforeSpawning(t *testing.T) {
 	if err := s.restoreLayout(c, l); err == nil {
 		t.Fatal("restoreLayout accepted mismatched pane count")
 	}
-	if _, ok := s.sess.windows[1]; ok {
+	if s.sess.windowAt(1) != nil {
 		t.Fatal("invalid layout created a window")
 	}
 }
@@ -475,7 +475,7 @@ func TestRestoredCommandReturnsToInteractiveShell(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("explicit shell exit did not close pane")
 			}
-			if len(s.sess.windows) != 1 || s.sess.active != 0 {
+			if len(s.sess.windows.ordered) != 1 || s.sess.activeWindow().displayNumber() != 0 {
 				t.Fatal("closing restored pane did not return to original window")
 			}
 		})
