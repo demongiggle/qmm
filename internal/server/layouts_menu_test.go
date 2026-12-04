@@ -144,6 +144,25 @@ func TestLayoutsMenuSaveOverwriteAndDelete(t *testing.T) {
 	}
 }
 
+func TestLayoutsMenuFailedSaveKeepsExistingLayouts(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	dir := t.TempDir()
+	s.layoutsPath = filepath.Join(dir, "layouts.toml")
+	sendBehaviorInput(s, c, "\x01L", "s", "original", "\r")
+	if len(c.layoutsList) != 1 || c.layoutsList[0].Name != "original" {
+		t.Fatalf("initial save = %+v, want original", c.layoutsList)
+	}
+	// Renaming a temporary file over a directory fails even as root.
+	s.layoutsPath = dir
+	sendBehaviorInput(s, c, "s", "failed", "\r")
+	if len(c.layoutsList) != 1 || c.layoutsList[0].Name != "original" || layoutIndex(s.layouts, "failed") >= 0 {
+		t.Fatalf("failed save changed the available layouts: %+v", c.layoutsList)
+	}
+	if c.layoutsError == "" {
+		t.Fatal("failed save did not show an error")
+	}
+}
+
 func TestLayoutsMenuAutoNameAndInputSwallowing(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	s.layoutsPath = filepath.Join(t.TempDir(), "layouts.toml")

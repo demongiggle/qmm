@@ -266,6 +266,35 @@ func TestSettingsAdjustAutoSavesAllValues(t *testing.T) {
 	}
 }
 
+func TestSettingsEditPreservesUnrelatedLegacyValues(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	legacy, err := os.ReadFile(filepath.Join("testdata", "settings.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("QMM_CONFIG", path)
+	s.initConfig(filepath.Join(dir, "server.log"))
+	sendBehaviorInput(s, c, "\x01s")
+	c.settingsCursor = settingCursorIndex(t, settingCursorShape)
+	sendBehaviorInput(s, c, "\x1b[C")
+
+	got, warning := loadConfig(path)
+	if warning != nil {
+		t.Fatalf("edited config could not be reloaded: %+v", warning)
+	}
+	if got.cursorShape() != protocol.CursorShapeBlock {
+		t.Errorf("cursor shape = %d, want block after stepping right from bar", got.cursorShape())
+	}
+	if got.resizeStepCells() != 4 || got.showClock() || copyKeySequence(&got) != "\x1b[2;5~" {
+		t.Errorf("editing cursor shape changed resize step, clock, or copy key")
+	}
+}
+
 func TestReloadKeysApplyExternalConfigAndCloseSettings(t *testing.T) {
 	for _, key := range []string{"r", "\x12"} {
 		t.Run(keyName(key), func(t *testing.T) {

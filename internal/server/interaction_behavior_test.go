@@ -300,6 +300,20 @@ func TestConfigWarningDuringCopyKeepsMouseBlockedUntilBothViewsClose(t *testing.
 	}
 }
 
+func TestConfigWarningDismissalRestoresSettingsOverlay(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	sendBehaviorInput(s, c, "\x01s")
+	s.showConfigWarning(c, configWarning{Reason: "test warning"})
+	s.broadcast()
+	if text := frameText(behaviorFrame(t, c)); !strings.Contains(text, "CONFIGURATION WARNING") {
+		t.Fatal("warning did not cover settings")
+	}
+	sendBehaviorInput(s, c, "q")
+	if text := frameText(behaviorFrame(t, c)); !strings.Contains(text, "QMM SETTINGS") {
+		t.Fatal("dismissing the warning did not reveal settings")
+	}
+}
+
 func TestBatchedPrefixChordsPreserveMenuLifetimes(t *testing.T) {
 	for _, tc := range []struct {
 		name, chord, top string
