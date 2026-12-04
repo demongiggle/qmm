@@ -1,10 +1,50 @@
 package protocol
 
 import (
+	"encoding/gob"
+	"errors"
+	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestDecodeLegacyAttach(t *testing.T) {
+	// These streams were captured with the unversioned codec at e8fc5bf.
+	for _, tt := range []struct {
+		file string
+		want []any
+	}{
+		{"legacy-client.gob", []any{
+			Hello{Term: "xterm-256color", Cols: 80, Rows: 24},
+			Input{Data: []byte("echo legacy\n")},
+		}},
+		{"legacy-server.gob", []any{
+			Welcome{Cols: 80, Rows: 24},
+			Frame{Full: true, Cols: 80, Rows: 24, Cells: []Cell{{Row: 1, Col: 1, Ch: 'Q'}}, Tabs: []Tab{{Index: 0, Name: "shell", Active: true}}},
+		}},
+	} {
+		t.Run(tt.file, func(t *testing.T) {
+			f, err := os.Open(filepath.Join("testdata", tt.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			codec := &Codec{dec: gob.NewDecoder(f)}
+			for _, want := range tt.want {
+				got, err := codec.Recv()
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Fatalf("decoded %#v, %v; want %#v", got, err, want)
+				}
+			}
+			if _, err := codec.Recv(); !errors.Is(err, io.EOF) {
+				t.Fatalf("end of stream = %v, want EOF", err)
+			}
+		})
+	}
+}
 
 func TestRoundTrip(t *testing.T) {
 	msgs := []interface{}{

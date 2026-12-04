@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"io"
 	"net"
 	"slices"
 	"testing"
@@ -243,4 +245,25 @@ func TestConnectionReaderStopsWhenDetachedWhileWaitingForQueueSpace(t *testing.T
 	// Nothing consumes s.msgs. Detaching must release the reader on its own.
 	close(c.done)
 	waitConnectionEvent(t, stopped)
+}
+
+func TestDetachDeliversQueuedControlsBeforeEOF(t *testing.T) {
+	s := newConnectionTestServer(8)
+	c, peer, _ := attachPipeClient(t, s, 80, 24)
+	notice := protocol.Notice{Text: "queued before detach"}
+	c.enqueue(notice)
+	s.detachClient(c, "detached")
+
+	if got := peer.recv(); got != notice {
+		t.Fatalf("first message = %#v, want queued notice", got)
+	}
+	if got := peer.recv(); got != (protocol.Goodbye{Reason: "detached"}) {
+		t.Fatalf("final message = %#v, want Goodbye", got)
+	}
+	if err := peer.conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.codec.Recv(); !errors.Is(err, io.EOF) {
+		t.Fatalf("connection after Goodbye = %v, want EOF", err)
+	}
 }

@@ -52,6 +52,24 @@ func TestWindowCycleSkipsClosedNumbersAndWraps(t *testing.T) {
 	}
 }
 
+func TestActiveWindowExitSelectsLowestRemainingNumber(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	addTestWindow(t, s, 2)
+	addTestWindow(t, s, 7)
+	sendBehaviorInput(s, c, "\x017")
+	active := behaviorActivePane(t, c)
+	if active.ID != 107 {
+		t.Fatalf("selected pane = %d, want pane 107 in window 7", active.ID)
+	}
+	if s.handlePaneExit(active.ID) {
+		t.Fatal("closing window 7 ended a session with other windows")
+	}
+	tabs := behaviorFrame(t, c).Tabs
+	if len(tabs) != 2 || tabs[0].Index != 0 || !tabs[0].Active || tabs[1].Index != 2 || tabs[1].Active {
+		t.Fatalf("tabs after exit = %+v, want window 0 active and window 2 unchanged", tabs)
+	}
+}
+
 func TestWindowGotoSingleDigitSelectsImmediately(t *testing.T) {
 	for d := '0'; d <= '9'; d++ {
 		if !isExactBinding(string(d)) {
