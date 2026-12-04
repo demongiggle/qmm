@@ -54,21 +54,27 @@ type clientView struct {
 	windowGotoDeadline time.Time
 }
 
-type menuKind uint8
+type overlayKind uint8
 
 const (
-	menuNone menuKind = iota
+	menuNone overlayKind = iota
 	menuHelp
 	menuSettings
 	menuSessions
 	menuLayouts
 	menuPasteHistory
+	overlayCopy
+	overlayWarning
+	overlayConfirm
+	overlayPaneNumbers
+	overlayMovePane
+	overlayWindowGoto
 )
 
 // These full-screen menus replace each other. Dialogs, copy mode and the
 // timed pane/window pickers retain their independent lifetimes.
 type menuView struct {
-	menu    menuKind
+	menu    overlayKind
 	helpTop int
 
 	pasteEntries []string
@@ -103,6 +109,6 @@ type menuView struct {
 }
 
 // setMenu starts a fresh menu and releases the previous list and edit state.
-func (v *clientView) setMenu(menu menuKind) {
+func (v *clientView) setMenu(menu overlayKind) {
 	v.menuView = menuView{menu: menu}
 }

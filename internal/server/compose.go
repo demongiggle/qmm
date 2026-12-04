@@ -105,31 +105,14 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 		CursorBlink: opts.cursorBlink(),
 	}
 	w := s.activeWindow()
-	showClock := opts.showClock()
 	activeColor := c.chrome.activeBorder
 	paneNumbers := make(map[int]int)
 	for n, id := range s.windowPaneIDs(w) {
 		paneNumbers[id] = n
 	}
 	render := func() protocol.Frame {
-		if c.copyMode != nil && c.copyMode.open {
-			c.drawCopyMode(setPaneCell, c.copyMode)
-		} else if c.configWarningOpen {
-			c.drawConfigWarning(&frame, setCell, cols, rows, c.configWarning)
-		} else if c.confirmOpen {
-			c.drawShutdownConfirm(&frame, setCell, cols, rows)
-		} else if c.menu == menuHelp {
-			c.drawHelp(&frame, setCell, cols, rows)
-		} else if c.menu == menuSessions {
-			c.drawSessionsMenu(&frame, setCell, cols, rows, s.sessionName())
-		} else if c.menu == menuLayouts {
-			c.drawLayoutsMenu(&frame, setCell, cols, rows, nextLayoutName(c.layoutsList))
-		} else if c.menu == menuPasteHistory {
-			c.drawPasteHistory(&frame, setCell, cols, rows)
-		} else if c.menu == menuSettings {
-			c.drawSettings(&frame, setCell, cols, rows, opts)
-		} else if c.displayPanesOpen {
-			c.drawDisplayPanes(&frame, setCell, cols, rows, showClock)
+		if overlay := v.frontOverlay(); overlay != nil && overlay.draw != nil {
+			overlay.draw(overlayFrame{view: c, session: s, frame: &frame, canvas: canvas})
 		}
 		// Keep pane metadata deterministic despite the layout's rect map.
 		// The client gives zoom overlays priority regardless of this order.
@@ -389,7 +372,7 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	showClock := opts.showClock() && !frozen
 	activeColor := c.chrome.activeBorder
 	bar := c.chrome.statusBar
-	modalOpen := c.configWarningOpen || c.confirmOpen || c.menu != menuNone
+	modalOpen := c.hasOverlayPanel()
 	mv := c.paneMove
 	if modalOpen || c.displayPanesOpen {
 		mv = nil

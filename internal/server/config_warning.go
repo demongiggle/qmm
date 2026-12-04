@@ -17,10 +17,7 @@ func (s *Server) showConfigWarning(c *clientConn, warning configWarning) {
 		return
 	}
 	c.configWarning = warning
-	c.configWarningOpen = true
-	if c.menu == menuLayouts {
-		c.setMenu(menuNone)
-	}
+	c.openOverlay(overlayWarning)
 	c.forceFull = true
 }
 
@@ -28,8 +25,7 @@ func (s *Server) closeConfigWarning(c *clientConn) {
 	if !c.configWarningOpen {
 		return
 	}
-	c.configWarningOpen = false
-	c.configWarning = configWarning{}
+	c.closeOverlay(overlayWarning)
 	c.forceFull = true
 	s.broadcast()
 }

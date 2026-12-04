@@ -23,11 +23,10 @@ func (s *Server) openShutdownConfirm(c *clientConn) {
 	if c.confirmOpen {
 		return
 	}
-	c.setMenu(menuNone)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
-	c.confirmOpen = true
+	c.openOverlay(overlayConfirm)
 	c.forceFull = true
 	s.broadcast()
 }
@@ -36,7 +35,7 @@ func (s *Server) closeShutdownConfirm(c *clientConn) {
 	if !c.confirmOpen {
 		return
 	}
-	c.confirmOpen = false
+	c.closeOverlay(overlayConfirm)
 	c.forceFull = true
 	c.clearRepeat()
 	s.broadcast()

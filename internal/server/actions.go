@@ -33,6 +33,10 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 		return s.shutdownRequested
 	}
 	c := in.cli
+	if result, ok := in.msg.(sessionListResult); ok {
+		s.handleSessionListResult(c, result)
+		return false
+	}
 	s.cancelInterruptedGestures(c, in.msg)
 	switch msg := in.msg.(type) {
 	case protocol.Input:
@@ -72,10 +76,6 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 
 // handleAction applies a message that passed the client-local interaction rules.
 func (s *Server) handleAction(c *clientConn, action any) {
-	if result, ok := action.(sessionListResult); ok {
-		s.handleSessionListResult(c, result)
-		return
-	}
 	protocol.DispatchAction(actionTarget{s: s, c: c}, action, s.activeWindowFrozen())
 }
 

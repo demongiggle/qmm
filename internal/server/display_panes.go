@@ -60,12 +60,10 @@ func (s *Server) openDisplayPanes(c *clientConn) {
 	if s.paneCount() == 0 {
 		return
 	}
-	c.setMenu(menuNone)
-	c.confirmOpen = false
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
-	c.displayPanesOpen = true
+	c.openOverlay(overlayPaneNumbers)
 	c.displayPanesInput = ""
 	c.displayPanesDeadline = time.Now().Add(s.sess.opts().paneNumberTimeoutDuration())
 	c.forceFull = true
@@ -76,9 +74,7 @@ func (s *Server) closeDisplayPanes(c *clientConn) {
 	if !c.displayPanesOpen {
 		return
 	}
-	c.displayPanesOpen = false
-	c.displayPanesInput = ""
-	c.displayPanesDeadline = time.Time{}
+	c.closeOverlay(overlayPaneNumbers)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
