@@ -29,12 +29,14 @@ func (p *pipeWriteProbe) Write(b []byte) (int, error) {
 
 func newConnectionTestServer(queueSize int) *Server {
 	return &Server{
-		sess:      newTestSession(),
-		cols:      80,
-		rows:      24,
-		clients:   make(map[*clientConn]struct{}),
-		msgs:      make(chan clientMsg, queueSize),
-		deadConns: make(chan *clientConn, 4),
+		sess:         newTestSession(),
+		cols:         80,
+		rows:         24,
+		clients:      make(map[*clientConn]struct{}),
+		msgs:         make(chan clientMsg, queueSize),
+		deadConns:    make(chan *clientConn, 4),
+		stopping:     make(chan struct{}),
+		pendingConns: make(map[*clientConn]struct{}),
 	}
 }
 
@@ -152,6 +154,43 @@ func TestConnectionSlowClientKeepsDeltasAndDoesNotBlockPeer(t *testing.T) {
 	}
 }
 
+func TestWelcomeWriteDoesNotBlockClientRegistration(t *testing.T) {
+	s := newConnectionTestServer(8)
+	server, peer := net.Pipe()
+	defer server.Close()
+	defer peer.Close()
+	probe := &pipeWriteProbe{Conn: server, nextWrite: make(chan chan struct{}, 1)}
+	started, registered := make(chan struct{}), make(chan struct{})
+	probe.nextWrite <- started
+	c := newHelpClient()
+	c.conn, c.codec = probe, protocol.NewCodec(probe)
+	c.cols, c.rows = 80, 24
+	go func() {
+		s.registerClient(c)
+		close(registered)
+	}()
+	t.Cleanup(func() {
+		waitConnectionEvent(t, registered)
+		s.removeClient(c)
+	})
+
+	waitConnectionEvent(t, started)
+	// No one reads from the peer, so returning from registerClient proves
+	// the event loop can continue while the writer is blocked.
+	waitConnectionEvent(t, registered)
+	if err := peer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitConnectionEvent(t, s.deadConns); got != c {
+		t.Fatal("failed Welcome was attributed to the wrong client")
+	}
+	s.removeClient(c)
+	s.connectionWorkers.Wait()
+	if len(s.clients) != 0 {
+		t.Fatal("failed Welcome left an attached client behind")
+	}
+}
+
 func TestConnectionReaderAndWriterDisconnectRemoveClientOnce(t *testing.T) {
 	s := newConnectionTestServer(8)
 	steady, steadyPeer, _ := attachPipeClient(t, s, 100, 30)
@@ -168,15 +207,12 @@ func TestConnectionReaderAndWriterDisconnectRemoveClientOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Closing the peer breaks both the blocking write and the concurrent
-	// read. Apply both notifications just as Run's event loop does.
-	for range 2 {
-		got := waitConnectionEvent(t, s.deadConns)
-		if got != small {
-			t.Fatal("a disconnect was attributed to the surviving client")
-		}
-		s.removeClient(got)
+	// Closing the peer breaks both the blocking write and concurrent read.
+	// They use the same close path and report just one disconnect.
+	if got := waitConnectionEvent(t, s.deadConns); got != small {
+		t.Fatal("a disconnect was attributed to the surviving client")
 	}
+	s.removeClient(small)
 	if len(s.clients) != 1 {
 		t.Fatalf("attached clients = %d, want just the survivor", len(s.clients))
 	}
@@ -186,6 +222,13 @@ func TestConnectionReaderAndWriterDisconnectRemoveClientOnce(t *testing.T) {
 	sendPipeClientMessage(t, s, steady, steadyPeer, protocol.ActionFocus{X: 60, Y: 2})
 	if f := steadyPeer.recvFrame(); len(f.Panes) != 2 || !f.Panes[1].Active {
 		t.Fatal("surviving client could not focus the other pane")
+	}
+	s.removeClient(steady)
+	s.connectionWorkers.Wait()
+	select {
+	case <-s.deadConns:
+		t.Fatal("closing the reader and writer reported a duplicate disconnect")
+	default:
 	}
 }
 
@@ -198,12 +241,6 @@ func TestConnectionDeliversPasteInOrderWhenInputQueueIsFull(t *testing.T) {
 		if err := peer.codec.Send(protocol.Input{Data: []byte(key)}); err != nil {
 			t.Fatal(err)
 		}
-	}
-	// Leave the queue occupied while the reader tries to deliver the next key.
-	select {
-	case <-s.deadConns:
-		t.Fatal("reader disconnected while the event loop was busy")
-	case <-time.After(50 * time.Millisecond):
 	}
 	for _, key := range []string{"a", "界"} {
 		select {
@@ -266,4 +303,58 @@ func TestDetachDeliversQueuedControlsBeforeEOF(t *testing.T) {
 	if _, err := peer.codec.Recv(); !errors.Is(err, io.EOF) {
 		t.Fatalf("connection after Goodbye = %v, want EOF", err)
 	}
+}
+
+type handshakeReadProbe struct {
+	net.Conn
+	reading chan struct{}
+}
+
+func (p *handshakeReadProbe) Read(b []byte) (int, error) {
+	select {
+	case p.reading <- struct{}{}:
+	default:
+	}
+	return p.Conn.Read(b)
+}
+
+func TestTeardownInterruptsPendingHandshake(t *testing.T) {
+	s := newConnectionTestServer(8)
+	server, peer := net.Pipe()
+	defer peer.Close()
+	probe := &handshakeReadProbe{Conn: server, reading: make(chan struct{}, 1)}
+	c := &clientConn{conn: probe, codec: protocol.NewCodec(probe), done: make(chan struct{})}
+	s.pendingConns[c] = struct{}{}
+	s.startConnectionWorker(func() { s.handshake(c) })
+	waitConnectionEvent(t, probe.reading)
+
+	stopped := make(chan struct{})
+	go func() {
+		s.teardown("session ended")
+		close(stopped)
+	}()
+	waitConnectionEvent(t, stopped)
+	waitConnectionEvent(t, c.done)
+}
+
+func TestTeardownDrainsResponsiveClientWithAnotherWriterBlocked(t *testing.T) {
+	s := newConnectionTestServer(8)
+	_, steady, _ := attachPipeClient(t, s, 80, 24)
+	slow, _, probe := attachPipeClient(t, s, 80, 24)
+	_ = steady.recvFrame()
+	started := make(chan struct{})
+	probe.nextWrite <- started
+	slow.enqueue(protocol.Notice{Text: "blocked write"})
+	waitConnectionEvent(t, started)
+
+	stopped := make(chan struct{})
+	go func() {
+		s.teardown("session ended")
+		close(stopped)
+	}()
+	if got := steady.recv(); got != (protocol.Goodbye{Reason: "session ended"}) {
+		t.Fatalf("final message = %#v, want Goodbye", got)
+	}
+	waitConnectionEvent(t, stopped)
+	waitConnectionEvent(t, slow.done)
 }

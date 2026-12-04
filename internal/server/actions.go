@@ -24,14 +24,6 @@ const (
 // server should shut down (confirmed prefix+&, qmm kill-server, or a
 // session-ending pane exit).
 func (s *Server) handleClientMessage(in clientMsg) bool {
-	// forceKillPane is an internal escalation from a timer, so it arrives
-	// without a client. Handle it before any per-client state: dereferencing
-	// the nil client used to panic the event loop two seconds after prefix+x
-	// and take every pane down with the server.
-	if msg, ok := in.msg.(forceKillPane); ok {
-		s.killPaneNow(msg.paneID)
-		return s.shutdownRequested
-	}
 	c := in.cli
 	if result, ok := in.msg.(sessionListResult); ok {
 		s.handleSessionListResult(c, result)
@@ -79,9 +71,6 @@ func (s *Server) handleAction(c *clientConn, action any) {
 	protocol.DispatchAction(actionTarget{s: s, c: c}, action, s.activeWindowFrozen())
 }
 
-// forceKillPane is an internal message used to escalate a kill after a timeout.
-type forceKillPane struct{ paneID int }
-
 // killPaneNow escalates a pane that ignored SIGHUP to SIGKILL. It runs in the
 // event loop; the pane may already have exited, in which case there is nothing
 // left to do.
@@ -99,52 +88,29 @@ func (s *Server) killPaneNow(paneID int) {
 }
 
 func (s *Server) detachClient(c *clientConn, reason string) {
-	if _, ok := s.clients[c]; !ok {
-		return
-	}
-	delete(s.clients, c)
-	// Queue Goodbye behind any already-pending frames, then close shortly
-	// after to give the writer a chance to flush it.
-	c.enqueue(protocol.Goodbye{Reason: reason})
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		_ = c.conn.Close()
-		close(c.done)
-	}()
-	if s.recomputeSize() {
-		s.relayout()
-		s.needFull = true
-	}
-	s.broadcast()
+	s.finishClient(c, protocol.Goodbye{Reason: reason})
 }
 
-// switchClientSession instructs c to disconnect and attach to (or create)
-// targetName, leaving this session running untouched.
+// switchClientSession leaves the current session running while the peer
+// detaches and connects to the requested session.
 func (s *Server) switchClientSession(c *clientConn, targetName string, create bool) {
-	if _, ok := s.clients[c]; !ok {
-		return
-	}
-	delete(s.clients, c)
-	c.enqueue(protocol.SwitchSession{Name: targetName, Create: create})
-	go func() {
-		time.Sleep(200 * time.Millisecond)
-		_ = c.conn.Close()
-		close(c.done)
-	}()
-	if s.recomputeSize() {
-		s.relayout()
-		s.needFull = true
-	}
-	s.broadcast()
+	s.finishClient(c, protocol.SwitchSession{Name: targetName, Create: create})
 }
 
-func (s *Server) dropClient(c *clientConn) {
+func (s *Server) removeClient(c *clientConn) {
+	s.finishClient(c, nil)
+}
+
+func (s *Server) finishClient(c *clientConn, final any) {
 	if _, ok := s.clients[c]; !ok {
 		return
 	}
 	delete(s.clients, c)
-	_ = c.conn.Close()
-	close(c.done)
+	if final == nil {
+		c.closeConnection()
+	} else {
+		c.beginDrain(final)
+	}
 	if s.recomputeSize() {
 		s.relayout()
 		s.needFull = true
@@ -205,16 +171,20 @@ func (s *Server) killActivePane() {
 		return
 	}
 	p.kill()
-	// If the pane survives a SIGHUP for 2 seconds, SIGKILL the shell itself.
-	paneID := p.id
-	time.AfterFunc(2*time.Second, func() {
-		panicSafe(func() { s.msgs <- clientMsg{msg: forceKillPane{paneID: paneID}} })
-	})
+	// The event loop escalates SIGHUP if the shell has not exited in time.
+	if s.paneKillDeadlines == nil {
+		s.paneKillDeadlines = make(map[int]time.Time)
+	}
+	s.paneKillDeadlines[p.id] = time.Now().Add(2 * time.Second)
 }
 
-func panicSafe(f func()) {
-	defer func() { _ = recover() }()
-	f()
+func (s *Server) expirePaneKills(now time.Time) {
+	for id, deadline := range s.paneKillDeadlines {
+		if !now.Before(deadline) {
+			delete(s.paneKillDeadlines, id)
+			s.killPaneNow(id)
+		}
+	}
 }
 
 func (s *Server) cyclePane() {

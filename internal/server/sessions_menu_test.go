@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,14 +77,18 @@ func TestMultiSessionDiscoveryAndSwitchIntegration(t *testing.T) {
 	waitSocket(t, sockA)
 	waitSocket(t, sockB)
 
+	stop := func(sock string) error {
+		conn, err := net.DialTimeout("unix", sock, time.Second)
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		return protocol.NewCodec(conn).Send(protocol.Shutdown{})
+	}
 	// Ensure clean teardown of both servers at test end.
 	defer func() {
 		for _, sock := range []string{sockA, sockB} {
-			if c, err := sessions.QueryInfo(sock, 200*time.Millisecond); err == nil && c.Name != "" {
-				tc := dial(t, sock, 80, 24)
-				_ = tc.codec.Send(protocol.Shutdown{})
-				_ = tc.conn.Close()
-			}
+			_ = stop(sock)
 		}
 	}()
 
@@ -204,9 +209,9 @@ func TestMultiSessionDiscoveryAndSwitchIntegration(t *testing.T) {
 
 	// Cleanly shut down both servers.
 	for _, sock := range []string{sockA, sockB} {
-		tc := dial(t, sock, 80, 24)
-		_ = tc.codec.Send(protocol.Shutdown{})
-		_ = tc.conn.Close()
+		if err := stop(sock); err != nil {
+			t.Fatalf("shutdown %s: %v", sock, err)
+		}
 	}
 	select {
 	case err := <-errA:

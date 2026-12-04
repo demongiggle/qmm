@@ -344,11 +344,11 @@ func TestForceKillPaneWithoutClientKeepsOtherPanes(t *testing.T) {
 	s.sess.panes[1].ptmx = target
 	s.sess.panes[2].ptmx = other
 
-	// The escalation timer for prefix+x sends forceKillPane with no client
-	// attached. It used to panic on the nil client and take the server down
-	// with every pane two seconds after the close.
-	if shutdown := s.handleClientMessage(clientMsg{msg: forceKillPane{paneID: 1}}); shutdown {
-		t.Fatal("forceKillPane requested shutdown")
+	now := time.Now()
+	s.paneKillDeadlines = map[int]time.Time{1: now, 99: now}
+	s.expirePaneKills(now)
+	if s.shutdownRequested || len(s.paneKillDeadlines) != 0 {
+		t.Fatal("escalation changed shutdown state or retained expired kills")
 	}
 	if _, err := target.Write([]byte("x")); err == nil {
 		t.Fatal("target pane's pty is still open")
@@ -360,8 +360,4 @@ func TestForceKillPaneWithoutClientKeepsOtherPanes(t *testing.T) {
 		t.Fatal("forceKillPane removed the pane instead of waiting for its exit event")
 	}
 
-	// A late escalation for a pane that already exited is a harmless no-op.
-	if shutdown := s.handleClientMessage(clientMsg{msg: forceKillPane{paneID: 99}}); shutdown {
-		t.Fatal("stale forceKillPane requested shutdown")
-	}
 }

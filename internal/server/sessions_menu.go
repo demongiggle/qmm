@@ -72,9 +72,11 @@ func (s *Server) refreshSessionsMenuAsync(c *clientConn) {
 	dir := s.cfg.SocketDir
 	go func() {
 		list, _ := sessions.List(dir)
-		panicSafe(func() {
-			s.msgs <- clientMsg{cli: c, msg: sessionListResult{list: list}}
-		})
+		select {
+		case s.msgs <- clientMsg{cli: c, msg: sessionListResult{list: list}}:
+		case <-c.done:
+		case <-s.stopping:
+		}
 	}()
 }
 

@@ -71,8 +71,14 @@ type Server struct {
 	infoReqs  chan chan protocol.SessionInfo
 	renderCh  chan struct{}
 	shutdown  chan struct{}
+	stopping  chan struct{}
 
-	needFull bool
+	connectionWorkers sync.WaitGroup
+	pendingMu         sync.Mutex
+	pendingConns      map[*clientConn]struct{}
+
+	needFull          bool
+	paneKillDeadlines map[int]time.Time
 
 	// Copying replaces the list so open pickers can keep their own snapshot.
 	pasteHistory []string // newest first, shared by all clients of this session
@@ -101,12 +107,14 @@ type clientConn struct {
 	rows    int
 	welcome protocol.Welcome
 
-	done chan struct{}
+	done      chan struct{}
+	closeOnce sync.Once
 
-	sendMu sync.Mutex
-	queue  []interface{}
-	frame  *protocol.Frame
-	notify chan struct{}
+	sendMu   sync.Mutex
+	draining bool
+	queue    []interface{}
+	frame    *protocol.Frame
+	notify   chan struct{}
 
 	clientView
 
@@ -126,24 +134,27 @@ type clientConn struct {
 func Run(cfg Config) error {
 	name := cfg.sessionName()
 	s := &Server{
-		cfg:       cfg,
-		name:      name,
-		version:   cfg.Version,
-		createdAt: time.Now(),
-		sess:      newSession(),
-		cols:      80,
-		rows:      24,
-		clients:   map[*clientConn]struct{}{},
-		paneExit:  make(chan int, 64),
-		msgs:      make(chan clientMsg, 128),
-		newConns:  make(chan *clientConn, 16),
-		deadConns: make(chan *clientConn, 16),
-		infoReqs:  make(chan chan protocol.SessionInfo, 16),
-		renderCh:  make(chan struct{}, 1),
-		shutdown:  make(chan struct{}, 1),
+		cfg:          cfg,
+		name:         name,
+		version:      cfg.Version,
+		createdAt:    time.Now(),
+		sess:         newSession(),
+		cols:         80,
+		rows:         24,
+		clients:      map[*clientConn]struct{}{},
+		paneExit:     make(chan int, 64),
+		msgs:         make(chan clientMsg, 128),
+		newConns:     make(chan *clientConn, 16),
+		deadConns:    make(chan *clientConn, 16),
+		infoReqs:     make(chan chan protocol.SessionInfo, 16),
+		renderCh:     make(chan struct{}, 1),
+		shutdown:     make(chan struct{}, 1),
+		stopping:     make(chan struct{}),
+		pendingConns: make(map[*clientConn]struct{}),
 	}
 	s.sess.name = name
 	s.sess.exitCh = s.paneExit
+	s.sess.stopping = s.stopping
 	s.sess.onOutput = s.scheduleRender
 	sock, err := cfg.SocketPath()
 	if err != nil {
@@ -184,6 +195,7 @@ func Run(cfg Config) error {
 		return fmt.Errorf("set socket permissions: %w", err)
 	}
 	s.ln = ln
+	defer ln.Close()
 	s.pid = s.sock + ".pid"
 	_ = os.WriteFile(s.pid, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600)
 	defer func() {
@@ -196,7 +208,7 @@ func Run(cfg Config) error {
 		return fmt.Errorf("create initial window: %w", err)
 	}
 
-	go s.acceptLoop(s.newConns)
+	s.startConnectionWorker(s.acceptLoop)
 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -213,7 +225,9 @@ func Run(cfg Config) error {
 		case reply := <-s.infoReqs:
 			reply <- s.sessionInfo()
 		case in := <-s.msgs:
-			shutdown = s.handleClientMessage(in)
+			if _, attached := s.clients[in.cli]; attached {
+				shutdown = s.handleClientMessage(in)
+			}
 		case paneID := <-s.paneExit:
 			shutdown = s.handlePaneExit(paneID)
 		case <-s.renderCh:
@@ -223,7 +237,8 @@ func Run(cfg Config) error {
 		case <-ticker.C:
 			s.refreshWindowNames()
 			s.broadcast()
-		case <-expireTicker.C:
+		case now := <-expireTicker.C:
+			s.expirePaneKills(now)
 			s.expireDisplayPanes()
 			s.expireWindowGoto()
 		}
@@ -234,147 +249,11 @@ func Run(cfg Config) error {
 	}
 }
 
-func (s *Server) acceptLoop(out chan<- *clientConn) {
-	for {
-		conn, err := s.ln.Accept()
-		if err != nil {
-			return
-		}
-		go func() {
-			c := &clientConn{conn: conn, codec: protocol.NewCodec(conn), notify: make(chan struct{}, 1), done: make(chan struct{})}
-			_ = c.conn.SetReadDeadline(time.Now().Add(10 * time.Second))
-			msg, err := c.codec.Recv()
-			if err != nil {
-				_ = c.conn.Close()
-				return
-			}
-			_ = c.conn.SetReadDeadline(time.Time{})
-			if _, ok := msg.(protocol.Shutdown); ok {
-				// Shutdown requested before the handshake completed:
-				// take it as a kill-server request.
-				select {
-				case s.shutdown <- struct{}{}:
-				default:
-				}
-				_ = c.conn.Close()
-				return
-			}
-			if _, ok := msg.(protocol.InfoRequest); ok {
-				reply := make(chan protocol.SessionInfo, 1)
-				select {
-				case s.infoReqs <- reply:
-					select {
-					case info := <-reply:
-						_ = c.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-						_ = c.codec.Send(info)
-					case <-time.After(2 * time.Second):
-					}
-				case <-time.After(2 * time.Second):
-				}
-				_ = c.conn.Close()
-				return
-			}
-			hello, ok := msg.(protocol.Hello)
-			if !ok {
-				_ = c.conn.Close()
-				return
-			}
-			if hello.Cols < 1 || hello.Rows < 1 || hello.Cols > 1000 || hello.Rows > 1000 {
-				_ = c.conn.Close()
-				return
-			}
-			c.welcome = protocol.Negotiate(hello)
-			if c.welcome.ProtocolError != "" {
-				_ = c.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-				_ = c.codec.Send(c.welcome)
-				_ = c.conn.Close()
-				return
-			}
-			c.codec.SetCapabilities(c.welcome.Capabilities)
-			c.cols, c.rows = hello.Cols, hello.Rows
-			select {
-			case out <- c:
-			default:
-				_ = c.conn.Close()
-			}
-		}()
-	}
-}
-
-func (s *Server) registerClient(c *clientConn) {
-	s.clients[c] = struct{}{}
-	if s.recomputeSize() {
-		s.relayout()
-	}
-	if s.pendingConfigWarning != nil {
-		s.showConfigWarning(c, *s.pendingConfigWarning)
-		s.pendingConfigWarning = nil
-	}
-	// Welcome carries the effective size; the following frames tell the rest.
-	c.welcome.Cols, c.welcome.Rows = s.cols, s.rows
-	_ = c.codec.Send(c.welcome)
-	s.needFull = true
-	go c.sendLoop(s)
-	go s.readLoop(c)
-	s.broadcast()
-}
-
-func (s *Server) readLoop(c *clientConn) {
-	for {
-		msg, err := c.codec.Recv()
-		if err != nil {
-			s.deadConns <- c
-			return
-		}
-		// A terminal paste arrives as a burst of key events. Let this reader
-		// wait for queue space so the client can resume in order.
-		select {
-		case s.msgs <- clientMsg{c, msg}:
-		case <-c.done:
-			return
-		}
-	}
-}
-
-// sendLoop sends queued control messages in order and the pending frame,
-// which enqueueFrame keeps up to date by merging incremental updates. It
-// exits when the connection breaks and reports to deadConns.
-func (c *clientConn) sendLoop(s *Server) {
-	for {
-		c.sendMu.Lock()
-		var msg interface{}
-		if len(c.queue) > 0 {
-			msg = c.queue[0]
-			c.queue = c.queue[1:]
-		} else if c.frame != nil {
-			msg = c.frame
-			c.frame = nil
-		}
-		c.sendMu.Unlock()
-
-		if msg == nil {
-			select {
-			case <-c.done:
-				return
-			case <-c.notify:
-			}
-			continue
-		}
-		if err := c.codec.Send(msg); err != nil {
-			s.deadConns <- c
-			return
-		}
-	}
-}
-
 func (c *clientConn) enqueue(msg interface{}) {
 	c.sendMu.Lock()
 	c.queue = append(c.queue, msg)
 	c.sendMu.Unlock()
-	select {
-	case c.notify <- struct{}{}:
-	default:
-	}
+	c.notifyWriter()
 }
 
 // enqueueFrame stores the newest frame for sendLoop. Incremental frames are
@@ -389,10 +268,7 @@ func (c *clientConn) enqueueFrame(f protocol.Frame) {
 	fc := f // copy header; Cells slice is not mutated after handoff
 	c.frame = &fc
 	c.sendMu.Unlock()
-	select {
-	case c.notify <- struct{}{}:
-	default:
-	}
+	c.notifyWriter()
 }
 
 // mergeFrames overlays the newer frame's cells and metadata on an older,
@@ -420,8 +296,6 @@ func mergeFrames(old, next protocol.Frame) protocol.Frame {
 	}
 	return merged
 }
-
-func (s *Server) removeClient(c *clientConn) { s.dropClient(c) }
 
 // recomputeSize applies the min-of-clients size policy. Reports whether the
 // size changed.
@@ -509,29 +383,31 @@ func (s *Server) refreshWindowNames() {
 	}
 }
 
-// teardown notifies clients, kills panes and closes the listener. The short
-// sleep gives client event loops a chance to flush the Goodbye message
-// before their connections are closed.
+// teardown stops accepting clients, cancels handshakes, and gives attached
+// clients a bounded opportunity to receive their final control message.
 func (s *Server) teardown(reason string) {
-	for c := range s.clients {
-		c.enqueue(protocol.Goodbye{Reason: reason})
+	close(s.stopping)
+	if s.ln != nil {
+		_ = s.ln.Close()
 	}
-	time.Sleep(150 * time.Millisecond)
+	s.pendingMu.Lock()
+	for c := range s.pendingConns {
+		c.closeConnection()
+	}
+	s.pendingMu.Unlock()
 	for c := range s.clients {
-		_ = c.conn.Close()
-		close(c.done)
+		c.beginDrain(protocol.Goodbye{Reason: reason})
 	}
 	for _, p := range s.sess.panes {
 		p.kill()
 	}
-	if s.ln != nil {
-		_ = s.ln.Close()
-	}
+	s.connectionWorkers.Wait()
 }
 
 // handlePaneExit removes a dead pane; it reports whether the server should
 // shut down (no windows remain).
 func (s *Server) handlePaneExit(paneID int) bool {
+	delete(s.paneKillDeadlines, paneID)
 	target := s.sess.windowWithPane(paneID)
 	p := s.sess.panes[paneID]
 	if p != nil {
