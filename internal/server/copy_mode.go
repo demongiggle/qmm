@@ -370,12 +370,7 @@ func (s *Server) openCopyMode(c *clientConn, scrollUp int) {
 	// buffer in view so the live screen maps onto the pane as the user left it.
 	st.top = st.maxTop()
 	st.ensureVisible()
-	// A pending session switcher survives underneath the pane's copy view.
-	if c.menu != menuSessions {
-		c.setMenu(menuNone)
-	}
-	c.displayPanesOpen = false
-	c.confirmOpen = false
+	c.openOverlay(overlayCopy)
 	c.copyMode = st
 	c.forceFull = true
 	c.clearRepeat()
@@ -413,8 +408,7 @@ func (s *Server) closeCopyMode(c *clientConn) {
 	if c.copyMode == nil || !c.copyMode.open {
 		return
 	}
-	c.copyMode.open = false
-	c.copyMode = nil
+	c.closeOverlay(overlayCopy)
 	c.forceFull = true
 	c.clearRepeat()
 	s.broadcast()
@@ -461,7 +455,7 @@ func (s *Server) syncCopyModes() {
 		r, ok := rects[st.paneID]
 		if !ok || r.W < 1 || r.H < 1 || s.sess.panes[st.paneID] == nil {
 			st.open = false
-			c.copyMode = nil
+			c.closeOverlay(overlayCopy)
 			c.clearRepeat()
 			c.forceFull = true
 			continue

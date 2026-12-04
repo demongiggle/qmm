@@ -435,11 +435,7 @@ func (s *Server) settingsSyncView(c *clientConn) settingsView {
 // openSettings shows the categorized settings page on one client. Like help
 // and confirmation, the view is local; option values are session-wide.
 func (s *Server) openSettings(c *clientConn) {
-	c.setMenu(menuSettings)
-	c.confirmOpen = false
-	c.displayPanesOpen = false
-	c.displayPanesInput = ""
-	c.displayPanesDeadline = time.Time{}
+	c.openOverlay(menuSettings)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
@@ -453,7 +449,7 @@ func (s *Server) closeSettings(c *clientConn) {
 	if c.menu != menuSettings {
 		return
 	}
-	c.setMenu(menuNone)
+	c.closeOverlay(menuSettings)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()

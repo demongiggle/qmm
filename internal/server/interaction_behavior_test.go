@@ -144,7 +144,7 @@ func TestOverlayRoutesMouseAndKeyboardPerClient(t *testing.T) {
 func TestWheelScrollsMenuViewport(t *testing.T) {
 	for _, tc := range []struct {
 		name, chord string
-		menu        menuKind
+		menu        overlayKind
 	}{
 		{"help", "?", menuHelp},
 		{"settings", "s", menuSettings},
@@ -311,6 +311,56 @@ func TestConfigWarningDismissalRestoresSettingsOverlay(t *testing.T) {
 	sendBehaviorInput(s, c, "q")
 	if text := frameText(behaviorFrame(t, c)); !strings.Contains(text, "QMM SETTINGS") {
 		t.Fatal("dismissing the warning did not reveal settings")
+	}
+}
+
+func TestOpeningHelpCancelsPendingWindowJump(t *testing.T) {
+	s, owner := newHelpServer(80, 24)
+	addTestWindow(t, s, 1)
+	addTestWindow(t, s, 10)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+	sendBehaviorInput(s, owner, "\x011")
+	if !owner.windowGotoOpen {
+		t.Fatal("ambiguous window jump did not start")
+	}
+
+	fireBinding(s, owner, "?")
+	if text := frameText(behaviorFrame(t, owner)); !strings.Contains(text, "QMM HELP") {
+		t.Fatal("Help did not take over the view")
+	}
+	owner.windowGotoDeadline = time.Now().Add(-time.Second)
+	s.expireWindowGoto()
+	if got := behaviorActivePane(t, peer).ID; got != 1 {
+		t.Fatalf("pane changed to %d after Help opened, want original pane 1", got)
+	}
+	if owner.windowGotoOpen {
+		t.Fatal("window jump survived opening Help")
+	}
+}
+
+func TestHelpReplacesPanePickerForKeyboardAndPointer(t *testing.T) {
+	for _, event := range []struct {
+		name string
+		msg  any
+	}{
+		{"keyboard", protocol.Input{Data: []byte("q")}},
+		{"pointer", protocol.ActionFocus{X: 42, Y: 2}},
+	} {
+		t.Run(event.name, func(t *testing.T) {
+			s, c := newHelpServer(80, 24)
+			sendBehaviorInput(s, c, "\x01q\x01?")
+			if text := frameText(behaviorFrame(t, c)); !strings.Contains(text, "QMM HELP") {
+				t.Fatal("Help did not replace the pane picker")
+			}
+			s.handleClientMessage(clientMsg{cli: c, msg: event.msg})
+			if text := frameText(behaviorFrame(t, c)); strings.Contains(text, "QMM HELP") {
+				t.Fatal("visible Help did not receive the dismiss event")
+			}
+			if c.displayPanesOpen || behaviorActivePane(t, c).ID != 1 {
+				t.Fatal("dismissing Help revived the pane picker or changed pane focus")
+			}
+		})
 	}
 }
 

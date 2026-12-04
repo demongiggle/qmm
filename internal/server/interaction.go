@@ -37,130 +37,51 @@ func (s *Server) handleInput(c *clientConn, data []byte) {
 	}
 }
 
-// routeOverlay applies input precedence for one attachment. A handled action
-// is consumed even if it dismisses a menu. Lifecycle messages bypass this path.
-func (s *Server) routeOverlay(c *clientConn, msg any) bool {
-	input, keyboard := msg.(protocol.Input)
-	wheel, scrolling := msg.(protocol.ActionWheel)
-	route := func(key func(*clientConn, []byte), dismiss func(*clientConn)) bool {
-		if keyboard {
-			c.clearRepeat()
-			key(c, input.Data)
-		} else if dismiss != nil {
-			dismiss(c)
-		}
-		return true
-	}
-	routeMenu := func(key func(*clientConn, []byte), dismiss func(*clientConn)) bool {
-		if scrolling {
-			s.scrollMenu(c, clampInt(wheel.Delta, -20, 20)*wheelStepLines)
-			return true
-		}
-		return route(key, dismiss)
-	}
-
-	// Copy mode owns its pane's keys; a recovery warning blocks all gestures,
-	// including a click that would otherwise leave copy mode.
-	if !keyboard && c.configWarningOpen {
-		return true
-	}
-	if st := c.copyMode; st != nil && st.open {
-		if keyboard {
-			return route(s.handleCopyModeInput, nil)
-		}
-		if s.copyModeConsumesAction(c, msg) {
-			return true
-		}
-		if scrolling {
-			return false // scroll the copy view above any pending menu
-		}
-	}
-	if c.configWarningOpen {
-		return route(s.handleConfigWarningInput, nil)
-	}
-	if c.confirmOpen {
-		return route(s.handleShutdownConfirmInput, nil)
-	}
-	_, sessionRefresh := msg.(sessionListResult)
-	if c.menu == menuSessions && !sessionRefresh {
-		return routeMenu(s.handleSessionsMenuInput, s.closeSessionsMenu)
-	}
-	if c.menu == menuLayouts {
-		return routeMenu(s.handleLayoutsMenuInput, s.closeLayoutsMenu)
-	}
-	if c.menu == menuPasteHistory && !sessionRefresh {
-		return routeMenu(s.handlePasteHistoryInput, s.closePasteHistory)
-	}
-	if c.menu == menuSettings {
-		return routeMenu(s.handleSettingsInput, s.closeSettings)
-	}
-	if keyboard && s.displayPanesExpired(c) {
-		s.expireDisplayPanesFor(c)
-	}
-	if c.displayPanesOpen {
-		return route(s.handleDisplayPanesInput, s.closeDisplayPanes)
-	}
-	if c.paneMove != nil && c.paneMove.mode == paneMoveKeyboard {
-		return route(s.handleMovePaneInput, s.closeMovePane)
-	}
-	// Numeric window jumps consume individual digits in handlePaneInput.
-	if !keyboard && c.windowGotoOpen {
-		s.closeWindowGoto(c)
-		return true
-	}
-	if c.menu == menuHelp {
-		return routeMenu(s.handleHelpInput, s.closeHelp)
-	}
-	return false
+func (s *Server) scrollHelpOverlay(c *clientConn, delta int) bool {
+	_, maxTop := helpScrollMetrics(s.cols, s.rows)
+	s.helpScroll(c, delta, maxTop)
+	return false // helpScroll renders its own update.
 }
 
-func (s *Server) scrollMenu(c *clientConn, delta int) {
-	if delta == 0 || s.cols < minCols || s.rows < minRows {
-		return
-	}
-	var moved bool
-	switch c.menu {
-	case menuHelp:
-		_, maxTop := helpScrollMetrics(s.cols, s.rows)
-		s.helpScroll(c, delta, maxTop)
-		return
-	case menuSettings:
-		view := s.settingsSyncView(c)
-		moved = scrollMenuRows(view.lines, view.contentRows, 0, delta, &c.settingsTop, &c.settingsCursor, func(line settingsLine) int {
-			if line.option {
-				return line.cursor
-			}
-			return -1
-		})
-	case menuSessions:
-		if c.sessionsNaming {
-			return
+func (s *Server) scrollSettingsOverlay(c *clientConn, delta int) bool {
+	view := s.settingsSyncView(c)
+	return scrollMenuRows(view.lines, view.contentRows, 0, delta, &c.settingsTop, &c.settingsCursor, func(line settingsLine) int {
+		if line.option {
+			return line.cursor
 		}
-		view := buildSessionsMenuView(s.cols, s.rows, c.sessionsCursor, c.sessionsTop, c.sessionsList, false, "")
-		moved = scrollMenuRows(view.lines, view.contentRows, 0, delta, &c.sessionsTop, &c.sessionsCursor, func(line sessionsMenuLine) int {
-			return line.itemIdx
-		})
-	case menuLayouts:
-		if c.layoutsNaming || c.layoutsConfirmOverwrite != "" || c.layoutsConfirmDelete != "" {
-			return
-		}
-		view := buildLayoutsMenuView(s.cols, s.rows, c.layoutsCursor, c.layoutsTop, c.layoutsList, false, "", c.layoutsError, c.layoutsMessage)
-		moved = scrollMenuRows(view.lines, view.contentRows, view.statusRows, delta, &c.layoutsTop, &c.layoutsCursor, func(line layoutsMenuLine) int {
-			return line.itemIdx
-		})
-	case menuPasteHistory:
-		height := menuContentRows(s.cols, s.rows, compactMenuWidth, compactMenuHeight)
-		top := clampInt(c.pasteTop+delta, 0, max(0, len(c.pasteEntries)-height))
-		if top != c.pasteTop {
-			c.pasteTop = top
-			c.pasteCursor = clampInt(c.pasteCursor, top, min(len(c.pasteEntries), top+height)-1)
-			moved = true
-		}
+		return -1
+	})
+}
+
+func (s *Server) scrollSessionsOverlay(c *clientConn, delta int) bool {
+	if c.sessionsNaming {
+		return false
 	}
-	if moved {
-		c.forceFull = true
-		s.broadcast()
+	view := buildSessionsMenuView(s.cols, s.rows, c.sessionsCursor, c.sessionsTop, c.sessionsList, false, "")
+	return scrollMenuRows(view.lines, view.contentRows, 0, delta, &c.sessionsTop, &c.sessionsCursor, func(line sessionsMenuLine) int {
+		return line.itemIdx
+	})
+}
+
+func (s *Server) scrollLayoutsOverlay(c *clientConn, delta int) bool {
+	if c.layoutsNaming || c.layoutsConfirmOverwrite != "" || c.layoutsConfirmDelete != "" {
+		return false
 	}
+	view := buildLayoutsMenuView(s.cols, s.rows, c.layoutsCursor, c.layoutsTop, c.layoutsList, false, "", c.layoutsError, c.layoutsMessage)
+	return scrollMenuRows(view.lines, view.contentRows, view.statusRows, delta, &c.layoutsTop, &c.layoutsCursor, func(line layoutsMenuLine) int {
+		return line.itemIdx
+	})
+}
+
+func (s *Server) scrollPasteHistoryOverlay(c *clientConn, delta int) bool {
+	height := menuContentRows(s.cols, s.rows, compactMenuWidth, compactMenuHeight)
+	top := clampInt(c.pasteTop+delta, 0, max(0, len(c.pasteEntries)-height))
+	if top == c.pasteTop {
+		return false
+	}
+	c.pasteTop = top
+	c.pasteCursor = clampInt(c.pasteCursor, top, min(len(c.pasteEntries), top+height)-1)
+	return true
 }
 
 // scrollMenuRows moves the viewport by display rows, including headings and

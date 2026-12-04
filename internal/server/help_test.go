@@ -165,7 +165,7 @@ func TestOverlayMenusRespectExplicitDimensions(t *testing.T) {
 
 	sess := newTestSession()
 	menus := []struct {
-		kind   menuKind
+		kind   overlayKind
 		title  string
 		width  int
 		height int

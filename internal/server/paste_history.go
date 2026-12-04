@@ -17,14 +17,14 @@ func (s *Server) openPasteHistory(c *clientConn) {
 		c.enqueue(protocol.Notice{Text: emptyPasteNotice})
 		return
 	}
-	c.setMenu(menuPasteHistory)
+	c.openOverlay(menuPasteHistory)
 	c.pasteEntries = s.pasteHistory
 	c.forceFull = true
 	s.broadcast()
 }
 
 func (s *Server) closePasteHistory(c *clientConn) {
-	c.setMenu(menuNone)
+	c.closeOverlay(menuPasteHistory)
 	c.forceFull = true
 	s.broadcast()
 }

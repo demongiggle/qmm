@@ -3,7 +3,6 @@ package server
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/rivo/uniseg"
 
@@ -16,20 +15,12 @@ func (s *Server) openLayoutsMenu(c *clientConn) {
 	if c.menu == menuLayouts {
 		return
 	}
-	c.confirmOpen = false
-	c.displayPanesOpen = false
-	c.displayPanesInput = ""
-	c.displayPanesDeadline = time.Time{}
-	c.windowGotoOpen = false
-	c.windowGotoInput = ""
-	c.windowGotoDeadline = time.Time{}
-	c.copyMode = nil
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
 
 	warning := s.reloadLayouts()
-	c.setMenu(menuLayouts)
+	c.openOverlay(menuLayouts)
 	c.layoutsList = append([]savedLayout(nil), s.layouts...)
 	if warning != nil {
 		c.layoutsError = layoutWarningMessage(*warning)
@@ -44,7 +35,7 @@ func (s *Server) closeLayoutsMenu(c *clientConn) {
 	if c.menu != menuLayouts {
 		return
 	}
-	c.setMenu(menuNone)
+	c.closeOverlay(menuLayouts)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()

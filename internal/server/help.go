@@ -128,7 +128,7 @@ func (s *Server) openHelp(c *clientConn) {
 	if c.menu == menuHelp {
 		return
 	}
-	c.setMenu(menuHelp)
+	c.openOverlay(menuHelp)
 	c.forceFull = true
 	c.clearRepeat()
 	s.broadcast()
@@ -138,7 +138,7 @@ func (s *Server) closeHelp(c *clientConn) {
 	if c.menu != menuHelp {
 		return
 	}
-	c.setMenu(menuNone)
+	c.closeOverlay(menuHelp)
 	c.forceFull = true
 	c.clearRepeat()
 	s.broadcast()

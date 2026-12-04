@@ -36,12 +36,14 @@ func (c *clientConn) cancelFrozenWindowInteractions() {
 	c.paneMove = nil
 	c.windowDrag = nil
 	c.selection = nil
-	c.copyMode = nil
-	c.displayPanesOpen = false
-	c.confirmOpen = false
+	for _, kind := range []overlayKind{overlayCopy, overlayPaneNumbers, overlayConfirm} {
+		if overlayFor(kind).active(&c.clientView) {
+			c.closeOverlay(kind)
+		}
+	}
 	c.clearRepeat()
 	if c.menu != menuNone && c.menu != menuHelp && c.menu != menuSessions {
-		c.setMenu(menuNone)
+		c.closeOverlay(c.menu)
 	}
 }
 

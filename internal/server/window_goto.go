@@ -21,9 +21,7 @@ func (s *Server) openWindowGoto(c *clientConn, digit int) {
 	if s.sess == nil || len(s.sess.windows) == 0 {
 		return
 	}
-	c.windowGotoOpen = true
-	c.windowGotoInput = ""
-	c.windowGotoDeadline = time.Time{}
+	c.openOverlay(overlayWindowGoto)
 	c.clearRepeat()
 	s.appendWindowGotoDigit(c, digit)
 }
@@ -62,9 +60,7 @@ func (s *Server) commitWindowGoto(c *clientConn) {
 }
 
 func (s *Server) closeWindowGoto(c *clientConn) {
-	c.windowGotoOpen = false
-	c.windowGotoInput = ""
-	c.windowGotoDeadline = time.Time{}
+	c.closeOverlay(overlayWindowGoto)
 }
 
 func (s *Server) windowGotoExpired(c *clientConn) bool {

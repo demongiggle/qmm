@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/demongiggle/qmm/internal/layout"
 	"github.com/demongiggle/qmm/internal/protocol"
@@ -238,11 +237,7 @@ func (s *Server) openMovePane(c *clientConn) {
 		c.enqueue(protocol.Notice{Text: "qmm: no other window to move pane to"})
 		return
 	}
-	c.setMenu(menuNone)
-	c.confirmOpen = false
-	c.displayPanesOpen = false
-	c.displayPanesInput = ""
-	c.displayPanesDeadline = time.Time{}
+	c.openOverlay(overlayMovePane)
 	c.selection = nil
 	c.prefixArmed = false
 	c.prefixBuf = nil
@@ -262,7 +257,7 @@ func (s *Server) closeMovePane(c *clientConn) {
 	if c.paneMove == nil {
 		return
 	}
-	c.paneMove = nil
+	c.closeOverlay(overlayMovePane)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
@@ -463,8 +458,7 @@ func (s *Server) commitPaneMove(paneID, targetIdx int) bool {
 func (s *Server) finishPaneMove() {
 	for cli := range s.clients {
 		if cli.paneMove != nil {
-			cli.paneMove = nil
-			cli.forceFull = true
+			cli.closeOverlay(overlayMovePane)
 		}
 	}
 	s.dropSelections()
@@ -486,8 +480,7 @@ func (s *Server) syncPaneMoves() {
 			continue
 		}
 		if w == nil || w.index != mv.sourceWindow || w.tree == nil || !w.tree.Has(mv.paneID) || s.sess.panes[mv.paneID] == nil {
-			c.paneMove = nil
-			c.forceFull = true
+			c.closeOverlay(overlayMovePane)
 			continue
 		}
 		if mv.hasTarget && !s.sess.validDrop(mv.paneID, mv.sourceWindow, mv.targetWindow, mv.targetPane) {
@@ -496,7 +489,7 @@ func (s *Server) syncPaneMoves() {
 					mv.targetWindow = next
 					mv.hasTarget = true
 				} else {
-					c.paneMove = nil
+					c.closeOverlay(overlayMovePane)
 				}
 			} else {
 				mv.targetWindow = protocol.MoveTargetNone
@@ -512,7 +505,7 @@ func (c *compositor) paneMovePreview(s *session, area layout.Rect) (*layout.Tree
 	if mv == nil || !mv.hasTarget {
 		return nil, 0, false
 	}
-	if (c.copyMode != nil && c.copyMode.open) || c.configWarningOpen || c.confirmOpen || c.menu != menuNone || c.displayPanesOpen {
+	if overlay := c.frontOverlay(); overlay != nil && overlay.draw != nil {
 		return nil, 0, false
 	}
 	if mv.targetWindow == protocol.MoveTargetPane && s.validDrop(mv.paneID, mv.sourceWindow, mv.targetWindow, mv.targetPane) {

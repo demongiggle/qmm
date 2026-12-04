@@ -52,11 +52,7 @@ func (s *Server) sessionInfo() protocol.SessionInfo {
 // (prefix+S). It renders immediately with the current session and kicks off
 // an asynchronous scan of the socket directory to populate all live sessions.
 func (s *Server) openSessionsMenu(c *clientConn) {
-	c.setMenu(menuSessions)
-	c.confirmOpen = false
-	c.displayPanesOpen = false
-	c.displayPanesInput = ""
-	c.displayPanesDeadline = time.Time{}
+	c.openOverlay(menuSessions)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
@@ -134,7 +130,7 @@ func (s *Server) closeSessionsMenu(c *clientConn) {
 	if c.menu != menuSessions {
 		return
 	}
-	c.setMenu(menuNone)
+	c.closeOverlay(menuSessions)
 	c.prefixArmed = false
 	c.prefixBuf = nil
 	c.clearRepeat()
