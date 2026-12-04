@@ -215,7 +215,7 @@ func TestSaveCurrentLayoutCapturesLiveCommand(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	saved, _, err := s.saveCurrentLayout("busy")
+	saved, _, err := saveTestLayout(s, "busy")
 	if err != nil {
 		t.Fatalf("saveCurrentLayout: %v", err)
 	}
@@ -354,7 +354,7 @@ func TestSaveRestoreDeleteLayoutIntegration(t *testing.T) {
 	if err := c.codec.Send(protocol.Input{Data: []byte{0x01, 'L'}}); err != nil {
 		t.Fatalf("open layouts: %v", err)
 	}
-	c.waitForFrame(func(f protocol.Frame) bool { return strings.Contains(frameText(f), "QMM LAYOUTS") })
+	c.waitForFrame(layoutMenuReady)
 	if err := c.codec.Send(protocol.Input{Data: []byte("s")}); err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -377,7 +377,7 @@ func TestSaveRestoreDeleteLayoutIntegration(t *testing.T) {
 	}
 	c.waitForFrame(func(f protocol.Frame) bool {
 		txt := frameText(f)
-		return strings.Contains(txt, "QMM LAYOUTS") && strings.Contains(txt, "dev")
+		return layoutMenuReady(f) && strings.Contains(txt, "dev")
 	})
 	if err := c.codec.Send(protocol.Input{Data: []byte("\r")}); err != nil {
 		t.Fatalf("restore: %v", err)
@@ -390,7 +390,7 @@ func TestSaveRestoreDeleteLayoutIntegration(t *testing.T) {
 	if err := c.codec.Send(protocol.Input{Data: []byte{0x01, 'L'}}); err != nil {
 		t.Fatalf("reopen layouts for delete: %v", err)
 	}
-	c.waitForFrame(func(f protocol.Frame) bool { return strings.Contains(frameText(f), "QMM LAYOUTS") })
+	c.waitForFrame(layoutMenuReady)
 	if err := c.codec.Send(protocol.Input{Data: []byte("d")}); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
@@ -484,7 +484,7 @@ func TestRestoredCommandReturnsToInteractiveShell(t *testing.T) {
 
 func TestSaveCurrentLayoutPersistsActiveTree(t *testing.T) {
 	s, _ := newLayoutTestServer(t)
-	saved, existed, err := s.saveCurrentLayout("dev")
+	saved, existed, err := saveTestLayout(s, "dev")
 	if err != nil {
 		t.Fatalf("saveCurrentLayout: %v", err)
 	}
@@ -503,7 +503,7 @@ func TestSaveCurrentLayoutPersistsActiveTree(t *testing.T) {
 	}
 
 	// Saving the same name replaces it and reports existed.
-	if _, existed, err := s.saveCurrentLayout("dev"); err != nil || !existed {
+	if _, existed, err := saveTestLayout(s, "dev"); err != nil || !existed {
 		t.Fatalf("overwrite = existed:%v err:%v, want true/nil", existed, err)
 	}
 }
@@ -576,4 +576,20 @@ func TestRestorePreservesTerminalSensitiveArguments(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("control bytes or long quoted argument lost during restore")
+}
+
+// These tests exercise snapshots on a server without an event loop.
+func saveTestLayout(s *Server, name string) (savedLayout, bool, error) {
+	var saved savedLayout
+	var existed bool
+	var err error
+	s.saveCurrentLayout(name, true, func(l savedLayout, replaced bool, failure error) {
+		saved, existed, err = l, replaced, failure
+	})
+	return saved, existed, err
+}
+
+func layoutMenuReady(f protocol.Frame) bool {
+	text := frameText(f)
+	return strings.Contains(text, "QMM LAYOUTS") && !strings.Contains(text, "Loading saved layouts")
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -135,6 +136,7 @@ func logConfigWarning(logPath string, warning configWarning) {
 // is composed. A failure never prevents the session from starting; it is
 // queued as a warning for the first attached client.
 func (s *Server) initConfig(logPath string) {
+	files := s.files()
 	s.configLogPath = logPath
 	path, err := configFilePath()
 	if err != nil {
@@ -142,53 +144,90 @@ func (s *Server) initConfig(logPath string) {
 			Reason:     fmt.Sprintf("could not resolve config path: %v", err),
 			ConfigPath: "(unknown)",
 		}
-		logConfigWarning(s.configLogPath, warning)
+		files.logWarning(s.configLogPath, warning)
 		s.pendingConfigWarning = &warning
 		return
 	}
 	s.configPath = path
-	st, warning := loadConfig(path)
+	st, warning := files.loadConfig(path)
 	s.sess.settings = st
 	s.sess.updatePanePalette()
 	if warning != nil {
-		logConfigWarning(s.configLogPath, *warning)
+		files.logWarning(s.configLogPath, *warning)
 		s.pendingConfigWarning = warning
 	}
 }
 
 // persistSettings saves every settings value after a UI change. A failed save
 // leaves the live value intact and surfaces a client-local warning.
-func (s *Server) persistSettings(c *clientConn) {
+func (s *Server) persistSettings(c *clientConn, changed settingID) {
 	if s == nil || s.configPath == "" {
 		return
 	}
-	if err := writeConfig(s.configPath, s.sess.opts()); err != nil {
-		warning := configWarning{
-			Reason:     fmt.Sprintf("could not save config: %v", err),
-			ConfigPath: s.configPath,
-		}
-		logConfigWarning(s.configLogPath, warning)
-		s.showConfigWarning(c, warning)
+	s.configRevision++
+	if s.configEdits == nil {
+		s.configEdits = make(map[settingID]uint64)
 	}
+	s.configEdits[changed] = s.configRevision
+
+	path, logPath, files := s.configPath, s.configLogPath, s.files()
+	s.queuePersistence(func() persistenceWork {
+		// Snapshot after the preceding result, including any reloaded settings.
+		st := settingsState{values: maps.Clone(s.sess.opts().values)}
+		return func() func() {
+			err := files.writeConfig(path, &st)
+			warning := configWarning{}
+			if err != nil {
+				warning = configWarning{
+					Reason:     fmt.Sprintf("could not save config: %v", err),
+					ConfigPath: path,
+				}
+				files.logWarning(logPath, warning)
+			}
+			return func() {
+				if err != nil && s.clientAttached(c) {
+					s.showConfigWarning(c, warning)
+					s.broadcast()
+				}
+			}
+		}
+	})
 }
 
-// reloadConfig applies external edits to all clients. A successful reload
-// closes the requester's settings page; a broken file repeats recovery.
+// reloadConfig applies external edits to every attachment. Settings edited
+// after the reload was requested take precedence over the corresponding values
+// from disk. A successful reload closes the menu that requested it.
 func (s *Server) reloadConfig(c *clientConn) {
 	if s == nil || s.configPath == "" {
 		return
 	}
-	st, warning := loadConfig(s.configPath)
-	s.sess.settings = st
-	s.sess.updatePanePalette()
-	s.needFull = true
-	if warning != nil {
-		logConfigWarning(s.configLogPath, *warning)
-		s.showConfigWarning(c, *warning)
-		c.forceFull = true
-		s.broadcast()
-		return
-	}
-	c.forceFull = true
-	s.closeSettings(c)
+	path, logPath, files := s.configPath, s.configLogPath, s.files()
+	revision, menu := s.configRevision, c.menuGeneration
+	s.queuePersistence(func() persistenceWork {
+		return func() func() {
+			st, warning := files.loadConfig(path)
+			if warning != nil {
+				files.logWarning(logPath, *warning)
+			}
+			return func() {
+				for id, edited := range s.configEdits {
+					if edited > revision {
+						st.values[id] = s.sess.settings.values[id]
+					}
+				}
+				s.sess.settings = st
+				s.sess.updatePanePalette()
+				s.needFull = true
+				if s.clientAttached(c) {
+					if warning != nil {
+						s.showConfigWarning(c, *warning)
+					} else if c.menu == menuSettings && c.menuGeneration == menu {
+						s.closeSettings(c)
+						return
+					}
+				}
+				s.broadcast()
+			}
+		}
+	})
 }

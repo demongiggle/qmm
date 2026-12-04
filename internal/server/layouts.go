@@ -51,30 +51,44 @@ func (s *Server) initLayouts() {
 		return
 	}
 	s.layoutsPath = filepath.Join(filepath.Dir(s.configPath), "layouts.toml")
-	s.reloadLayouts()
+	s.reloadLayouts(nil)
 }
 
 // reloadLayouts refreshes the in-memory list from disk. Existing in-memory
 // layouts are replaced only by a successful read so a transient I/O failure
 // does not silently clear the menu.
-func (s *Server) reloadLayouts() *configWarning {
-	if s.layoutsPath == "" {
-		s.layoutsErr = "layouts path unavailable"
-		s.layoutsReadOnly = true
-		return nil
-	}
-	list, warning, readOnly := loadLayouts(s.layoutsPath)
-	s.layoutsReadOnly = readOnly
-	if warning != nil {
-		logConfigWarning(s.configLogPath, *warning)
-		s.layoutsErr = layoutWarningMessage(*warning)
-	} else {
-		s.layoutsErr = ""
-	}
-	if !readOnly {
-		s.layouts = list
-	}
-	return warning
+func (s *Server) reloadLayouts(after func()) {
+	path, logPath, files := s.layoutsPath, s.configLogPath, s.files()
+	s.queuePersistence(func() persistenceWork {
+		return func() func() {
+			if path == "" {
+				return func() {
+					s.layoutsErr = "layouts path unavailable"
+					s.layoutsReadOnly = true
+					if after != nil {
+						after()
+					}
+				}
+			}
+			list, warning, readOnly := files.loadLayouts(path)
+			if warning != nil {
+				files.logWarning(logPath, *warning)
+			}
+			return func() {
+				s.layoutsReadOnly = readOnly
+				s.layoutsErr = ""
+				if warning != nil {
+					s.layoutsErr = layoutWarningMessage(*warning)
+				}
+				if !readOnly {
+					s.layouts = list
+				}
+				if after != nil {
+					after()
+				}
+			}
+		}
+	})
 }
 
 func layoutWarningMessage(w configWarning) string {
@@ -251,20 +265,19 @@ func writeLayouts(path string, list []savedLayout) error {
 	return os.Rename(tmpPath, path)
 }
 
-// saveCurrentLayout snapshots the active window and persists it under name.
-// The returned existed flag reports whether an existing layout was replaced.
-func (s *Server) saveCurrentLayout(name string) (savedLayout, bool, error) {
+// snapshotLayout captures the live pane tree before queuing a disk write.
+func (s *Server) snapshotLayout(name string) (savedLayout, error) {
 	name = strings.TrimSpace(name)
 	if err := validateLayoutName(name); err != nil {
-		return savedLayout{}, false, err
+		return savedLayout{}, err
 	}
 	w := s.activeWindow()
 	if w == nil || w.tree == nil {
-		return savedLayout{}, false, errors.New("no active window")
+		return savedLayout{}, errors.New("no active window")
 	}
 	ids := w.tree.Panes()
 	if len(ids) == 0 {
-		return savedLayout{}, false, errors.New("active window has no panes")
+		return savedLayout{}, errors.New("active window has no panes")
 	}
 	saved := savedLayout{
 		Name:  name,
@@ -285,44 +298,72 @@ func (s *Server) saveCurrentLayout(name string) (savedLayout, bool, error) {
 		}
 	}
 
-	candidate := append([]savedLayout(nil), s.layouts...)
+	return saved, nil
+}
+
+var errLayoutExists = errors.New("layout already exists")
+
+func (s *Server) saveCurrentLayout(name string, overwrite bool, after func(savedLayout, bool, error)) {
+	saved, err := s.snapshotLayout(name)
+	if err != nil {
+		after(savedLayout{}, false, err)
+		return
+	}
 	existed := false
-	if idx := layoutIndex(candidate, name); idx >= 0 {
-		candidate[idx] = saved
-		existed = true
-	} else {
-		candidate = append(candidate, saved)
-	}
-	if err := s.persistLayouts(candidate); err != nil {
-		return savedLayout{}, existed, err
-	}
-	return saved, existed, nil
+	s.editLayouts(func(list []savedLayout) ([]savedLayout, error) {
+		idx := layoutIndex(list, saved.Name)
+		existed = idx >= 0
+		switch {
+		case !existed:
+			return append(list, saved), nil
+		case overwrite:
+			list[idx] = saved
+			return list, nil
+		default:
+			return nil, errLayoutExists
+		}
+	}, func(err error) {
+		after(saved, existed, err)
+	})
 }
 
-func (s *Server) deleteSavedLayout(name string) error {
-	candidate := append([]savedLayout(nil), s.layouts...)
-	idx := layoutIndex(candidate, name)
-	if idx < 0 {
-		return fmt.Errorf("layout %q not found", name)
-	}
-	candidate = append(candidate[:idx], candidate[idx+1:]...)
-	return s.persistLayouts(candidate)
+func (s *Server) deleteSavedLayout(name string, after func(error)) {
+	s.editLayouts(func(list []savedLayout) ([]savedLayout, error) {
+		idx := layoutIndex(list, name)
+		if idx < 0 {
+			return nil, fmt.Errorf("layout %q not found", name)
+		}
+		return append(list[:idx], list[idx+1:]...), nil
+	}, after)
 }
 
-func (s *Server) persistLayouts(list []savedLayout) error {
-	if s.layoutsPath == "" {
-		return errors.New("layouts path unavailable")
-	}
-	if s.layoutsReadOnly {
-		return errors.New("layouts file is read-only")
-	}
-	if err := writeLayouts(s.layoutsPath, list); err != nil {
-		return err
-	}
-	sortLayouts(list)
-	s.layouts = list
-	s.layoutsErr = ""
-	return nil
+func (s *Server) editLayouts(edit func([]savedLayout) ([]savedLayout, error), after func(error)) {
+	path, files := s.layoutsPath, s.files()
+	s.queuePersistence(func() persistenceWork {
+		// Previous writes or reloads have already committed on the event loop.
+		list, err := edit(append([]savedLayout(nil), s.layouts...))
+		if err == nil {
+			switch {
+			case path == "":
+				err = errors.New("layouts path unavailable")
+			case s.layoutsReadOnly:
+				err = errors.New("layouts file is read-only")
+			}
+		}
+		return func() func() {
+			if err == nil {
+				sortLayouts(list)
+				err = files.writeLayouts(path, list)
+			}
+			return func() {
+				if err == nil {
+					s.layouts = list
+					s.layoutsErr = ""
+				}
+				after(err)
+			}
+		}
+	})
 }
 
 // restoreLayout builds a new window from a saved layout. Existing windows are
@@ -379,8 +420,18 @@ func (s *Server) restoreLayout(c *clientConn, l savedLayout) error {
 	s.relayout()
 	s.needFull = true
 	s.broadcast()
+	if len(warnings) != 0 {
+		path, logPath, files := s.layoutsPath, s.configLogPath, s.files()
+		s.queuePersistence(func() persistenceWork {
+			return func() func() {
+				for _, warning := range warnings {
+					files.logWarning(logPath, configWarning{Reason: warning, ConfigPath: path})
+				}
+				return func() {}
+			}
+		})
+	}
 	for _, warning := range warnings {
-		logConfigWarning(s.configLogPath, configWarning{Reason: warning, ConfigPath: s.layoutsPath})
 		if c != nil {
 			c.enqueue(protocol.Notice{Text: "qmm: " + warning})
 		}

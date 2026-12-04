@@ -510,7 +510,7 @@ func (s *Server) settingsAdjust(c *clientConn, delta int) {
 	if def.ID == settingTheme {
 		s.sess.updatePanePalette()
 	}
-	s.persistSettings(c)
+	s.persistSettings(c, def.ID)
 	s.settingsSyncView(c)
 	// Chrome-wide settings (clock, colors, tab width) need a full repaint.
 	s.needFull = true

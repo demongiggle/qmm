@@ -26,6 +26,8 @@ type Config struct {
 	SessionName string
 	// Version is the build version reported in SessionInfo queries.
 	Version string
+
+	persistenceFiles *persistenceFiles
 }
 
 func (c Config) sessionName() string {
@@ -58,6 +60,9 @@ type Server struct {
 	configPath           string
 	configLogPath        string
 	pendingConfigWarning *configWarning
+	persistence          *persistenceQueue
+	configRevision       uint64
+	configEdits          map[settingID]uint64
 
 	sess *session
 	cols int
@@ -208,6 +213,7 @@ func Run(cfg Config) error {
 		return fmt.Errorf("create initial window: %w", err)
 	}
 
+	s.persistence = newPersistenceQueue()
 	s.startConnectionWorker(s.acceptLoop)
 
 	ticker := time.NewTicker(time.Second)
@@ -230,6 +236,8 @@ func Run(cfg Config) error {
 			}
 		case paneID := <-s.paneExit:
 			shutdown = s.handlePaneExit(paneID)
+		case apply := <-s.persistence.results:
+			s.persistence.complete(apply)
 		case <-s.renderCh:
 			s.broadcast()
 		case <-s.shutdown:
@@ -400,6 +408,9 @@ func (s *Server) teardown(reason string) {
 	}
 	for _, p := range s.sess.panes {
 		p.kill()
+	}
+	if s.persistence != nil {
+		s.persistence.drain()
 	}
 	s.connectionWorkers.Wait()
 }

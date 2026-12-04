@@ -64,7 +64,7 @@ func (s *Server) scrollSessionsOverlay(c *clientConn, delta int) bool {
 }
 
 func (s *Server) scrollLayoutsOverlay(c *clientConn, delta int) bool {
-	if c.layoutsNaming || c.layoutsConfirmOverwrite != "" || c.layoutsConfirmDelete != "" {
+	if c.layoutsPending || c.layoutsNaming || c.layoutsConfirmOverwrite != "" || c.layoutsConfirmDelete != "" {
 		return false
 	}
 	view := buildLayoutsMenuView(s.cols, s.rows, c.layoutsCursor, c.layoutsTop, c.layoutsList, false, "", c.layoutsError, c.layoutsMessage)
