@@ -369,16 +369,13 @@ func (s *Server) restoreLayout(c *clientConn, l savedLayout) error {
 		cleanup()
 		return fmt.Errorf("restore layout %q: %w", l.Name, err)
 	}
-	idx := s.sess.lowestFreeIndex()
 	w := &window{
-		index:      idx,
 		tree:       tree,
 		activePane: ids[0],
 		name:       l.Name,
 		pinnedName: true,
 	}
-	s.sess.windows[idx] = w
-	s.sess.setActiveWindow(idx)
+	s.sess.windows.add(w)
 	s.relayout()
 	s.needFull = true
 	s.broadcast()

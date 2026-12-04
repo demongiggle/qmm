@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/demongiggle/qmm/internal/protocol"
@@ -23,12 +24,12 @@ func TestWindowDragReordersDenselyAndPreservesIdentity(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	addTestWindow(t, s, 2)
 	addTestWindow(t, s, 7)
-	w0, w2, w7 := s.sess.windows[0], s.sess.windows[2], s.sess.windows[7]
-	s.sess.active = 7
-	s.sess.last = 2
+	w0, w2, w7 := s.sess.windowAt(0), s.sess.windowAt(2), s.sess.windowAt(7)
+	s.sess.windows.activate(w2)
+	s.sess.windows.activate(w7)
 
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWindowDragStart{Index: 0, Slot: 1}})
-	if c.windowDrag == nil || c.windowDrag.source != w0 {
+	if c.windowDrag == nil || c.windowDrag.source != w0.id {
 		t.Fatalf("drag source = %+v, want window 0", c.windowDrag)
 	}
 	c.windowGotoOpen = true
@@ -40,15 +41,15 @@ func TestWindowDragReordersDenselyAndPreservesIdentity(t *testing.T) {
 		t.Fatalf("new window order = %v, want [w2 w7 w0]", got)
 	}
 	for i, w := range s.sess.windowOrder() {
-		if w.index != i {
-			t.Errorf("window %p index = %d, want %d", w, w.index, i)
+		if w.number != i {
+			t.Errorf("window %p index = %d, want %d", w, w.number, i)
 		}
 	}
-	if s.sess.active != 1 || s.sess.activeWindow() != w7 {
-		t.Fatalf("active = %d/%p, want window 7 at index 1", s.sess.active, s.sess.activeWindow())
+	if s.sess.activeWindow().displayNumber() != 1 || s.sess.activeWindow() != w7 {
+		t.Fatalf("active = %d/%p, want window 7 at index 1", s.sess.activeWindow().displayNumber(), s.sess.activeWindow())
 	}
-	if s.sess.last != 0 || s.sess.windows[s.sess.last] != w2 {
-		t.Fatalf("last = %d/%p, want window 2 at index 0", s.sess.last, s.sess.windows[s.sess.last])
+	if s.sess.windows.last.displayNumber() != 0 || s.sess.windows.last != w2 {
+		t.Fatalf("last = %d/%p, want window 2 at index 0", s.sess.windows.last.displayNumber(), s.sess.windows.last)
 	}
 	if c.windowDrag != nil || c.windowGotoOpen {
 		t.Fatalf("drag/goto state survived commit: drag=%+v goto=%v", c.windowDrag, c.windowGotoOpen)
@@ -62,16 +63,16 @@ func TestWindowDragNoOpLeavesSparseOrderAlone(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	addTestWindow(t, s, 2)
 	addTestWindow(t, s, 7)
-	before := map[int]*window{0: s.sess.windows[0], 2: s.sess.windows[2], 7: s.sess.windows[7]}
+	before := map[int]*window{0: s.sess.windowAt(0), 2: s.sess.windowAt(2), 7: s.sess.windowAt(7)}
 
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWindowDragStart{Index: 0, Slot: 0}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWindowDragEnd{Slot: 0}})
 
-	if len(s.sess.windows) != 3 {
-		t.Fatalf("window count = %d, want 3", len(s.sess.windows))
+	if len(s.sess.windows.ordered) != 3 {
+		t.Fatalf("window count = %d, want 3", len(s.sess.windows.ordered))
 	}
 	for i, w := range before {
-		if s.sess.windows[i] != w {
+		if s.sess.windowAt(i) != w {
 			t.Errorf("window %d changed after no-op drop", i)
 		}
 	}
@@ -84,7 +85,7 @@ func TestWindowDragInsertsAtBoundary(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	addTestWindow(t, s, 2)
 	addTestWindow(t, s, 7)
-	w0, w2, w7 := s.sess.windows[0], s.sess.windows[2], s.sess.windows[7]
+	w0, w2, w7 := s.sess.windowAt(0), s.sess.windowAt(2), s.sess.windowAt(7)
 
 	// Move window 0 between windows 2 and 7. The slot is in the original
 	// three-tab order, so dropping before tab 2 shifts right by one after the
@@ -135,29 +136,29 @@ func TestPrefixShiftArrowsMoveActiveWindow(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	addTestWindow(t, s, 1)
 	addTestWindow(t, s, 2)
-	old1 := s.sess.windows[1]
-	s.sess.active = 1
+	old1 := s.sess.windowAt(1)
+	s.sess.windows.activate(s.sess.windowAt(1))
 
 	sendBehaviorInput(s, c, "\x01\x1b[1;2D")
-	if s.sess.active != 0 || s.sess.activeWindow() != old1 {
-		t.Fatalf("after shift-left active=%d/%p, want window 1 at index 0", s.sess.active, s.sess.activeWindow())
+	if s.sess.activeWindow().displayNumber() != 0 || s.sess.activeWindow() != old1 {
+		t.Fatalf("after shift-left active=%d/%p, want window 1 at index 0", s.sess.activeWindow().displayNumber(), s.sess.activeWindow())
 	}
 
 	sendBehaviorInput(s, c, "\x01\x1b[2D")
-	if s.sess.active != 0 {
-		t.Fatalf("shift-left at first tab moved active to %d", s.sess.active)
+	if s.sess.activeWindow().displayNumber() != 0 {
+		t.Fatalf("shift-left at first tab moved active to %d", s.sess.activeWindow().displayNumber())
 	}
 	sendBehaviorInput(s, c, "\x01\x1b[2C")
-	if s.sess.active != 1 {
-		t.Fatalf("after shift-right active = %d, want 1", s.sess.active)
+	if s.sess.activeWindow().displayNumber() != 1 {
+		t.Fatalf("after shift-right active = %d, want 1", s.sess.activeWindow().displayNumber())
 	}
 	sendBehaviorInput(s, c, "\x01\x1b[1;2C")
-	if s.sess.active != 2 {
-		t.Fatalf("after second shift-right active = %d, want 2", s.sess.active)
+	if s.sess.activeWindow().displayNumber() != 2 {
+		t.Fatalf("after second shift-right active = %d, want 2", s.sess.activeWindow().displayNumber())
 	}
 	sendBehaviorInput(s, c, "\x01\x1b[1;2C")
-	if s.sess.active != 2 {
-		t.Fatalf("shift-right at last tab moved active to %d", s.sess.active)
+	if s.sess.activeWindow().displayNumber() != 2 {
+		t.Fatalf("shift-right at last tab moved active to %d", s.sess.activeWindow().displayNumber())
 	}
 }
 
@@ -171,18 +172,18 @@ func TestWindowDragCancelsOnOtherInputAndStaleSource(t *testing.T) {
 	if c.windowDrag != nil {
 		t.Fatal("drag preview survived an unrelated action")
 	}
-	if got := s.sess.windowOrder(); !sameWindowOrder(got, order) {
+	if got := s.sess.windowOrder(); !slices.Equal(got, order) {
 		t.Fatalf("cancel changed window order: %v", got)
 	}
 
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWindowDragStart{Index: 2, Slot: 1}})
-	w := s.sess.windows[2]
-	delete(s.sess.windows, 2)
+	w := s.sess.windowAt(2)
+	s.sess.windows.remove(s.sess.windowAt(2), nil)
 	s.broadcast()
 	if c.windowDrag != nil {
 		t.Fatal("stale drag preview survived broadcast")
 	}
-	if s.sess.hasWindow(w) {
+	if s.sess.windows.byID(w.id) != nil {
 		t.Fatal("test window was not removed")
 	}
 }

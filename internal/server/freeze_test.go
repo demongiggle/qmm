@@ -39,7 +39,7 @@ func TestFrozenWindowBlocksInputAndLayoutAcrossClients(t *testing.T) {
 		t.Fatal("frozen window accepted an operation")
 	}
 	input(peer, "\x01n")
-	if s.sess.active != 1 {
+	if s.sess.activeWindow().displayNumber() != 1 {
 		t.Fatal("navigation blocked")
 	}
 	found := false
@@ -51,7 +51,7 @@ func TestFrozenWindowBlocksInputAndLayoutAcrossClients(t *testing.T) {
 	if !found {
 		t.Fatal("inactive frozen tab missing")
 	}
-	if s.sess.movePaneToWindow(3, 0, s.contentRect()) || s.sess.setWindowOrder([]*window{s.activeWindow(), w, s.sess.windows[2]}) {
+	if s.sess.movePaneToWindow(3, 0, s.contentRect()) || s.sess.setWindowOrder([]*window{s.activeWindow(), w, s.sess.windowAt(2)}) {
 		t.Fatal("inactive frozen window mutated")
 	}
 	input(peer, "\x01&")

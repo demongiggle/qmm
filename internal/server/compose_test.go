@@ -11,16 +11,16 @@ import (
 
 func newTestSession() *session {
 	s := &session{
-		windows:    map[int]*window{},
+
 		panes:      map[int]*pane{},
 		nextPaneID: 3,
 		settings:   defaultSettings(),
 	}
 	tree := layout.New(1)
 	tree.Split(1, 2, layout.Vertical)
-	s.windows[0] = &window{index: 0, tree: tree, activePane: 1, name: "zsh"}
-	s.active = 0
-	s.last = -1
+	s.windows.insert(0, &window{tree: tree, activePane: 1, name: "zsh"})
+	s.windows.activate(s.windowAt(0))
+
 	s.panes[1] = &pane{id: 1, vt: vt10x.New(vt10x.WithSize(39, 23))}
 	s.panes[2] = &pane{id: 2, vt: vt10x.New(vt10x.WithSize(39, 23))}
 	return s
@@ -136,7 +136,7 @@ func TestComposePreservesPaneAndWindowColors(t *testing.T) {
 
 func TestComposeZoomFrame(t *testing.T) {
 	s := newTestSession()
-	s.windows[0].zoomed = true
+	s.windowAt(0).zoomed = true
 	outer, inner := zoomRects(80, 23)
 
 	s.relayout(80, 23)
@@ -408,16 +408,15 @@ func TestComposeWideGlyphScrollKeepsBackground(t *testing.T) {
 // the pane's right edge from leaving a default-background gap behind.
 func TestComposeWideGlyphRightEdgeClip(t *testing.T) {
 	s := &session{
-		windows:    map[int]*window{},
+
 		panes:      map[int]*pane{},
 		nextPaneID: 3,
 		settings:   defaultSettings(),
-		last:       -1,
 	}
 	tree := layout.New(1)
 	tree.Split(1, 2, layout.Vertical)
-	s.windows[0] = &window{index: 0, tree: tree, activePane: 1, name: "zsh"}
-	s.active = 0
+	s.windows.insert(0, &window{tree: tree, activePane: 1, name: "zsh"})
+	s.windows.activate(s.windowAt(0))
 	// 40-column panes so the vt width and the pane rect agree: pane 1 covers
 	// columns 0..39.
 	s.panes[1] = &pane{id: 1, vt: vt10x.New(vt10x.WithSize(40, 23))}
@@ -452,16 +451,15 @@ func TestComposeWideGlyphRightEdgeClip(t *testing.T) {
 // call sites can bring back into the pane.
 func TestComposeWideGlyphCaretStaysInsidePane(t *testing.T) {
 	s := &session{
-		windows:    map[int]*window{},
+
 		panes:      map[int]*pane{},
 		nextPaneID: 3,
 		settings:   defaultSettings(),
-		last:       -1,
 	}
 	tree := layout.New(1)
 	tree.Split(1, 2, layout.Vertical)
-	s.windows[0] = &window{index: 0, tree: tree, activePane: 1, name: "zsh"}
-	s.active = 0
+	s.windows.insert(0, &window{tree: tree, activePane: 1, name: "zsh"})
+	s.windows.activate(s.windowAt(0))
 	s.panes[1] = &pane{id: 1, vt: vt10x.New(vt10x.WithSize(60, 23))}
 	s.panes[2] = &pane{id: 2, vt: vt10x.New(vt10x.WithSize(60, 23))}
 	comp := &clientView{}
@@ -559,12 +557,11 @@ func TestComposePreservesOSC8HyperlinksInLiveAndScrollback(t *testing.T) {
 	_, _ = p.vt.Write([]byte("\x1b]8;id=doc1;https://example.com\x1b\\日hi\x1b]8;;\x1b\\!\r\n"))
 
 	s := &session{
-		windows:    map[int]*window{0: {index: 0, tree: layout.New(1), activePane: 1, name: "zsh"}},
 		panes:      map[int]*pane{1: p},
 		nextPaneID: 2,
 		settings:   defaultSettings(),
-		last:       -1,
 	}
+	s.windows.add(&window{tree: layout.New(1), activePane: 1, name: "zsh"})
 	v := &clientView{}
 	frame := v.compose(s, 80, 10, true)
 

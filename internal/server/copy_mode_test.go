@@ -512,11 +512,11 @@ func TestPrefixBracketBindingsAndWheel(t *testing.T) {
 
 func TestCopyModeGuardSwallowsPaneActions(t *testing.T) {
 	s, c, _ := newCopyModeFixture(80, 24, []copyLine{lineOf("text")})
-	before := s.sess.active
+	before := s.sess.activeWindow().displayNumber()
 	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionNextWindow{}}) {
 		t.Fatal("unexpected shutdown request")
 	}
-	if s.sess.active != before {
+	if s.sess.activeWindow().displayNumber() != before {
 		t.Fatal("pane action changed the session while copy mode was open")
 	}
 	if !s.handleClientMessage(clientMsg{cli: c, msg: protocol.Input{Data: []byte("q")}}) && c.copyMode != nil {

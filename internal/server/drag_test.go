@@ -151,7 +151,7 @@ func TestSplitterDragCommitsPTYSizeOnRelease(t *testing.T) {
 
 func TestSplitterDragCancelledByWindowSwitch(t *testing.T) {
 	s, c, border := newDragServer(t, layout.Horizontal)
-	s.sess.windows[1] = &window{index: 1, tree: layout.New(3), activePane: 3}
+	s.sess.windows.insert(1, &window{tree: layout.New(3), activePane: 3})
 	s.handleClientMessage(clientMsg{c, protocol.ActionDragStart{Splitter: border.ID}})
 	s.handleClientMessage(clientMsg{c, protocol.ActionDragUpdate{Splitter: border.ID, Delta: 4}})
 

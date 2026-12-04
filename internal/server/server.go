@@ -469,7 +469,7 @@ func (s *Server) broadcast() {
 		if w != nil && w.frozen {
 			c.cancelFrozenWindowInteractions()
 		}
-		if c.windowDrag != nil && !s.sess.hasWindow(c.windowDrag.source) {
+		if c.windowDrag != nil && s.sess.windows.byID(c.windowDrag.source) == nil {
 			c.windowDrag = nil
 			c.forceFull = true
 		}
@@ -495,7 +495,7 @@ func (s *Server) refreshWindowNames() {
 	if !s.sess.opts().autoNameWindows() {
 		return
 	}
-	for _, w := range s.sess.windows {
+	for _, w := range s.sess.windows.ordered {
 		if w.pinnedName || w.frozen {
 			continue
 		}
@@ -532,14 +532,7 @@ func (s *Server) teardown(reason string) {
 // handlePaneExit removes a dead pane; it reports whether the server should
 // shut down (no windows remain).
 func (s *Server) handlePaneExit(paneID int) bool {
-	var target *window
-	var targetIdx int
-	for idx, w := range s.sess.windows {
-		if w.tree.Has(paneID) {
-			target, targetIdx = w, idx
-			break
-		}
-	}
+	target := s.sess.windowWithPane(paneID)
 	p := s.sess.panes[paneID]
 	if p != nil {
 		_ = p.ptmx.Close()
@@ -554,14 +547,11 @@ func (s *Server) handlePaneExit(paneID int) bool {
 	target.tree.Remove(paneID)
 
 	if target.tree.Len() == 0 {
-		delete(s.sess.windows, targetIdx)
-		if len(s.sess.windows) == 0 {
+		s.sess.windows.remove(target, nil)
+		if len(s.sess.windows.ordered) == 0 {
 			s.requestShutdown()
 			return true
 		}
-		// Activate the lowest-indexed remaining window.
-		idxs := s.sess.sortedWindowIndices()
-		s.sess.active = idxs[0]
 	} else if target.activePane == paneID {
 		if ids := target.tree.Panes(); len(ids) > 0 {
 			target.activePane = ids[0]

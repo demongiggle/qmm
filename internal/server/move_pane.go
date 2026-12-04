@@ -48,11 +48,10 @@ func (s *session) otherWindowIndices(exclude int) []int {
 	if s == nil {
 		return nil
 	}
-	idxs := s.sortedWindowIndices()
-	out := make([]int, 0, max(0, len(idxs)-1))
-	for _, idx := range idxs {
-		if idx != exclude && !s.windows[idx].frozen {
-			out = append(out, idx)
+	out := make([]int, 0, max(0, len(s.windows.ordered)-1))
+	for _, win := range s.windows.ordered {
+		if win.number != exclude && !win.frozen {
+			out = append(out, win.number)
 		}
 	}
 	return out
@@ -71,7 +70,7 @@ func (s *session) initialMoveTarget(srcIdx int) (int, bool) {
 		}
 		return others[0], true
 	}
-	if src := s.windows[srcIdx]; src != nil && src.tree != nil && src.tree.Len() > 1 {
+	if src := s.windowAt(srcIdx); src != nil && src.tree != nil && src.tree.Len() > 1 {
 		return protocol.MoveTargetNew, true
 	}
 	return protocol.MoveTargetNone, false
@@ -81,7 +80,7 @@ func (s *session) validMoveTarget(paneID, srcIdx, targetIdx int) bool {
 	if s == nil || s.panes[paneID] == nil {
 		return false
 	}
-	srcWin := s.windows[srcIdx]
+	srcWin := s.windowAt(srcIdx)
 	if srcWin == nil || srcWin.frozen || srcWin.tree == nil || !srcWin.tree.Has(paneID) {
 		return false
 	}
@@ -91,7 +90,7 @@ func (s *session) validMoveTarget(paneID, srcIdx, targetIdx int) bool {
 	if targetIdx < 0 || targetIdx == srcIdx {
 		return false
 	}
-	dstWin := s.windows[targetIdx]
+	dstWin := s.windowAt(targetIdx)
 	return dstWin != nil && !dstWin.frozen && dstWin.tree != nil && dstWin.tree.Len() > 0 && !dstWin.tree.Has(paneID)
 }
 
@@ -99,7 +98,7 @@ func (s *session) validDrop(paneID, srcIdx, targetIdx, targetPane int) bool {
 	if targetIdx != protocol.MoveTargetPane {
 		return s.validMoveTarget(paneID, srcIdx, targetIdx)
 	}
-	w := s.windows[srcIdx]
+	w := s.windowAt(srcIdx)
 	return w != nil && !w.frozen && !w.zoomed && w.tree != nil && paneID != targetPane && w.tree.Has(paneID) && w.tree.Has(targetPane)
 }
 
@@ -127,7 +126,7 @@ func (s *session) buildMovePreviewTree(paneID, srcIdx, targetIdx int, area layou
 	if targetIdx == protocol.MoveTargetNew {
 		return layout.New(paneID)
 	}
-	dstWin := s.windows[targetIdx]
+	dstWin := s.windowAt(targetIdx)
 	anchorID, ok := targetAnchorPane(dstWin)
 	if !ok {
 		return nil
@@ -148,15 +147,8 @@ func (s *session) movePaneToWindow(paneID, targetIdx int, area layout.Rect) bool
 	if s == nil || s.panes[paneID] == nil {
 		return false
 	}
-	var srcWin *window
-	srcIdx := -1
-	for idx, w := range s.windows {
-		if w.tree != nil && w.tree.Has(paneID) {
-			srcWin, srcIdx = w, idx
-			break
-		}
-	}
-	if srcWin == nil || !s.validMoveTarget(paneID, srcIdx, targetIdx) {
+	srcWin := s.windowWithPane(paneID)
+	if srcWin == nil || !s.validMoveTarget(paneID, srcWin.number, targetIdx) {
 		return false
 	}
 
@@ -170,24 +162,21 @@ func (s *session) movePaneToWindow(paneID, targetIdx int, area layout.Rect) bool
 				srcWin.activePane = ids[0]
 			}
 		}
-		newIdx := s.lowestFreeIndex()
 		w := &window{
-			index:      newIdx,
 			tree:       layout.New(paneID),
 			activePane: paneID,
-			name:       fmt.Sprintf("window %d", newIdx),
 		}
+		s.windows.add(w)
+		w.name = fmt.Sprintf("window %d", w.number)
 		if s.opts().autoNameWindows() {
 			if n, _ := fgInfo(s.panes[paneID]); n != "" {
 				w.name = n
 			}
 		}
-		s.windows[newIdx] = w
-		s.setActiveWindow(newIdx)
 		return true
 	}
 
-	dstWin := s.windows[targetIdx]
+	dstWin := s.windowAt(targetIdx)
 	anchorID, ok := targetAnchorPane(dstWin)
 	if !ok {
 		return false
@@ -202,12 +191,7 @@ func (s *session) movePaneToWindow(paneID, targetIdx int, area layout.Rect) bool
 
 	srcWin.tree.Remove(paneID)
 	if srcWin.tree.Len() == 0 {
-		delete(s.windows, srcIdx)
-		if s.last == srcIdx {
-			s.last = -1
-		}
-		// Keep s.last intact rather than recording the deleted window.
-		s.active = targetIdx
+		s.windows.remove(srcWin, dstWin)
 	} else {
 		if srcWin.zoomed && srcWin.activePane == paneID {
 			srcWin.zoomed = false
@@ -217,7 +201,7 @@ func (s *session) movePaneToWindow(paneID, targetIdx int, area layout.Rect) bool
 				srcWin.activePane = ids[0]
 			}
 		}
-		s.setActiveWindow(targetIdx)
+		s.windows.activate(dstWin)
 	}
 	return true
 }
@@ -232,7 +216,7 @@ func (s *Server) openMovePane(c *clientConn) {
 	if w == nil || w.tree == nil || !w.tree.Has(w.activePane) || s.sess.panes[w.activePane] == nil {
 		return
 	}
-	target, ok := s.sess.initialMoveTarget(w.index)
+	target, ok := s.sess.initialMoveTarget(w.number)
 	if !ok {
 		c.enqueue(protocol.Notice{Text: "qmm: no other window to move pane to"})
 		return
@@ -244,7 +228,7 @@ func (s *Server) openMovePane(c *clientConn) {
 	c.clearRepeat()
 	c.paneMove = &paneMoveState{
 		mode:         paneMoveKeyboard,
-		sourceWindow: w.index,
+		sourceWindow: w.number,
 		paneID:       w.activePane,
 		targetWindow: target,
 		hasTarget:    true,
@@ -374,18 +358,18 @@ func (s *Server) handleMovePanePreview(c *clientConn, paneID, targetIdx, targetP
 		s.handleMovePaneCancel(c)
 		return
 	}
-	hasTarget := s.sess.validDrop(paneID, w.index, targetIdx, targetPane)
+	hasTarget := s.sess.validDrop(paneID, w.number, targetIdx, targetPane)
 	if !hasTarget {
 		targetIdx = protocol.MoveTargetNone
 	}
 	if mv := c.paneMove; mv != nil && mv.mode == paneMoveMouse &&
-		mv.sourceWindow == w.index && mv.paneID == paneID &&
+		mv.sourceWindow == w.number && mv.paneID == paneID &&
 		mv.targetWindow == targetIdx && mv.targetPane == targetPane && mv.hasTarget == hasTarget {
 		return
 	}
 	c.paneMove = &paneMoveState{
 		mode:         paneMoveMouse,
-		sourceWindow: w.index,
+		sourceWindow: w.number,
 		paneID:       paneID,
 		targetWindow: targetIdx,
 		targetPane:   targetPane,
@@ -405,7 +389,7 @@ func (s *Server) handleMovePaneCommit(c *clientConn, paneID, targetIdx, targetPa
 		return
 	}
 	w := s.activeWindow()
-	if w == nil || w.index != mv.sourceWindow || !s.sess.validDrop(paneID, w.index, targetIdx, targetPane) {
+	if w == nil || w.number != mv.sourceWindow || !s.sess.validDrop(paneID, w.number, targetIdx, targetPane) {
 		s.handleMovePaneCancel(c)
 		return
 	}
@@ -479,7 +463,7 @@ func (s *Server) syncPaneMoves() {
 		if mv == nil {
 			continue
 		}
-		if w == nil || w.index != mv.sourceWindow || w.tree == nil || !w.tree.Has(mv.paneID) || s.sess.panes[mv.paneID] == nil {
+		if w == nil || w.number != mv.sourceWindow || w.tree == nil || !w.tree.Has(mv.paneID) || s.sess.panes[mv.paneID] == nil {
 			c.closeOverlay(overlayMovePane)
 			continue
 		}
@@ -509,7 +493,7 @@ func (c *compositor) paneMovePreview(s *session, area layout.Rect) (*layout.Tree
 		return nil, 0, false
 	}
 	if mv.targetWindow == protocol.MoveTargetPane && s.validDrop(mv.paneID, mv.sourceWindow, mv.targetWindow, mv.targetPane) {
-		tree := s.windows[mv.sourceWindow].tree.Clone()
+		tree := s.windowAt(mv.sourceWindow).tree.Clone()
 		tree.Swap(mv.paneID, mv.targetPane)
 		return tree, mv.paneID, true
 	}
@@ -525,7 +509,7 @@ func movePaneTargetLabel(s *session, targetIdx int) string {
 		return "+new"
 	}
 	if s != nil {
-		if w := s.windows[targetIdx]; w != nil {
+		if w := s.windowAt(targetIdx); w != nil {
 			return fmt.Sprintf("%d:%s", targetIdx, w.name)
 		}
 	}

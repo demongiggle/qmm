@@ -16,7 +16,7 @@ import (
 func newPaneOutputFixture(t *testing.T) (*Server, *clientConn, func(string)) {
 	t.Helper()
 	s, c := newHelpServer(48, 10)
-	s.sess.windows[0].tree = layout.New(1)
+	s.sess.windowAt(0).tree = layout.New(1)
 	delete(s.sess.panes, 2)
 	s.relayout()
 	p := s.sess.activePane()
