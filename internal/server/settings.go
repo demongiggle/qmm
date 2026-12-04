@@ -33,41 +33,72 @@ const (
 )
 
 var (
-	onOffValues = []string{"On", "Off"}
-
-	cursorShapeNames = []string{"Block", "Underline", "Bar"}
+	onOffValues = []settingValue{
+		{ID: "on", Legacy: "On"},
+		{ID: "off", Legacy: "Off"},
+	}
+	cursorShapeValues = []settingValue{
+		{ID: "block", Legacy: "Block"},
+		{ID: "underline", Legacy: "Underline"},
+		{ID: "bar", Legacy: "Bar"},
+	}
 	cursorShapeCodes = []uint8{
 		protocol.CursorShapeBlock,
 		protocol.CursorShapeUnderline,
 		protocol.CursorShapeBar,
 	}
 
-	paneTimeoutNames     = []string{"2s", "1s", "5s"}
+	paneTimeoutValues    = []settingValue{{ID: "2s"}, {ID: "1s"}, {ID: "5s"}}
 	paneTimeoutDurations = []time.Duration{displayPanesTimeout, time.Second, 5 * time.Second}
 
-	resizeStepNames  = []string{"1 cell", "2 cells", "4 cells"}
+	resizeStepChoices = []settingValue{
+		{ID: "1", Legacy: "1 cell"},
+		{ID: "2", Legacy: "2 cells"},
+		{ID: "4", Legacy: "4 cells"},
+	}
 	resizeStepValues = []int{1, 2, 4}
 
-	// Ctrl-Y is first, and therefore the default: it is a single control byte
-	// (0x19) that every terminal forwards untouched, unlike the modified-
-	// letter chords terminals commonly grab for their own clipboard. See
-	// docs/investigations/terminal-copy-keys-2026.md.
-	copyKeyNames = []string{"Ctrl-Y", "Ctrl-Shift-X", "Ctrl-Shift-C", "Ctrl-Insert"}
-
-	themeIDs    = theme.IDs()
-	themeLabels = theme.Labels()
+	// Ctrl-Y is first and therefore the default. Terminals forward its control
+	// byte (0x19) even when they intercept modified-letter clipboard chords.
+	copyKeyValues = []settingValue{
+		{ID: "ctrl-y", Legacy: "Ctrl-Y"},
+		{ID: "ctrl-shift-x", Legacy: "Ctrl-Shift-X"},
+		{ID: "ctrl-shift-c", Legacy: "Ctrl-Shift-C"},
+		{ID: "ctrl-insert", Legacy: "Ctrl-Insert"},
+	}
 )
 
-// settingDef is one adjustable row in the settings page. Default is an index
-// into Values, so the page and the behavior getters share one source of truth.
-// Labels, when set, are the display strings for Values; the values themselves
-// are what gets persisted.
+type settingValue struct {
+	ID     string // canonical TOML value
+	Legacy string // value written by older releases
+	Label  string // optional display override
+}
+
+func (v settingValue) label() string {
+	if v.Label != "" {
+		return v.Label
+	}
+	if v.Legacy != "" {
+		return v.Legacy
+	}
+	return v.ID
+}
+
+func themeSettingValues() []settingValue {
+	ids, labels := theme.IDs(), theme.Labels()
+	values := make([]settingValue, len(ids))
+	for i, id := range ids {
+		values[i] = settingValue{ID: id, Label: labels[i]}
+	}
+	return values
+}
+
+// settingDef is one adjustable row. Default indexes its choices.
 type settingDef struct {
 	ID      settingID
 	TOMLKey string
 	Label   string
-	Values  []string
-	Labels  []string
+	Values  []settingValue
 	Default int
 }
 
@@ -82,9 +113,9 @@ var settingsSections = []settingsSection{
 		TOMLTable: "appearance",
 		Title:     "Appearance",
 		Options: []settingDef{
-			{ID: settingTheme, TOMLKey: "theme", Label: "Theme", Values: themeIDs, Labels: themeLabels, Default: 0},
+			{ID: settingTheme, TOMLKey: "theme", Label: "Theme", Values: themeSettingValues(), Default: 0},
 			{ID: settingStatusClock, TOMLKey: "status_bar_clock", Label: "Status bar clock", Values: onOffValues, Default: 0},
-			{ID: settingCursorShape, TOMLKey: "cursor_shape", Label: "Cursor shape", Values: cursorShapeNames, Default: 0},
+			{ID: settingCursorShape, TOMLKey: "cursor_shape", Label: "Cursor shape", Values: cursorShapeValues, Default: 0},
 			{ID: settingCursorBlink, TOMLKey: "cursor_blink", Label: "Cursor blink", Values: onOffValues, Default: 1},
 		},
 	},
@@ -92,7 +123,7 @@ var settingsSections = []settingsSection{
 		TOMLTable: "panes",
 		Title:     "Panes",
 		Options: []settingDef{
-			{ID: settingPaneNumberTime, TOMLKey: "pane_number_timeout", Label: "Pane number timeout", Values: paneTimeoutNames, Default: 0},
+			{ID: settingPaneNumberTime, TOMLKey: "pane_number_timeout", Label: "Pane number timeout", Values: paneTimeoutValues, Default: 0},
 			{ID: settingDoubleClickZoom, TOMLKey: "double_click_zoom", Label: "Double-click zoom", Values: onOffValues, Default: 0},
 		},
 	},
@@ -100,7 +131,7 @@ var settingsSections = []settingsSection{
 		TOMLTable: "layout",
 		Title:     "Layout",
 		Options: []settingDef{
-			{ID: settingResizeStep, TOMLKey: "keyboard_resize_step", Label: "Keyboard resize step", Values: resizeStepNames, Default: 1},
+			{ID: settingResizeStep, TOMLKey: "keyboard_resize_step", Label: "Keyboard resize step", Values: resizeStepChoices, Default: 1},
 			{ID: settingAutoNameWindows, TOMLKey: "automatic_window_names", Label: "Automatic window names", Values: onOffValues, Default: 0},
 		},
 	},
@@ -115,7 +146,7 @@ var settingsSections = []settingsSection{
 		TOMLTable: "copy",
 		Title:     "Copy mode",
 		Options: []settingDef{
-			{ID: settingCopyKey, TOMLKey: "copy_key", Label: "Copy selection key", Values: copyKeyNames, Default: 0},
+			{ID: settingCopyKey, TOMLKey: "copy_key", Label: "Copy selection key", Values: copyKeyValues, Default: 0},
 		},
 	},
 }
@@ -207,24 +238,18 @@ func (st *settingsState) adjust(def settingDef, delta int) {
 	st.setIndex(def, st.index(def)+delta)
 }
 
-func (st *settingsState) text(def settingDef) string {
+func (st *settingsState) valueID(def settingDef) string {
 	if len(def.Values) == 0 {
 		return ""
 	}
-	return def.Values[st.index(def)]
+	return def.Values[st.index(def)].ID
 }
 
-// label is the human-readable display form of the current value. Values are
-// what gets persisted; Labels let settings such as Theme show a friendly name.
 func (st *settingsState) label(def settingDef) string {
 	if len(def.Values) == 0 {
 		return ""
 	}
-	idx := st.index(def)
-	if idx >= 0 && idx < len(def.Labels) {
-		return def.Labels[idx]
-	}
-	return def.Values[idx]
+	return def.Values[st.index(def)].label()
 }
 
 func (st *settingsState) setByID(id settingID, idx int) bool {
@@ -255,11 +280,7 @@ func (st *settingsState) themePalette() theme.Palette {
 	if !ok {
 		return theme.Default()
 	}
-	idx := st.index(def)
-	if idx < 0 || idx >= len(themeIDs) {
-		return theme.Default()
-	}
-	p, ok := theme.Lookup(themeIDs[idx])
+	p, ok := theme.Lookup(st.valueID(def))
 	if !ok {
 		return theme.Default()
 	}
@@ -643,14 +664,14 @@ func copyKeySequence(st *settingsState) string {
 	if !ok || st == nil {
 		return "\x19"
 	}
-	switch st.text(def) {
-	case "Ctrl-Y":
+	switch st.valueID(def) {
+	case "ctrl-y":
 		return "\x19"
-	case "Ctrl-Shift-X":
+	case "ctrl-shift-x":
 		return "\x1b[27;6;120~"
-	case "Ctrl-Shift-C":
+	case "ctrl-shift-c":
 		return "\x1b[27;6;99~"
-	case "Ctrl-Insert":
+	case "ctrl-insert":
 		return "\x1b[2;5~"
 	default: // unknown value: keep the safest key
 		return "\x19"

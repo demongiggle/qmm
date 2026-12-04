@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 
@@ -22,7 +23,7 @@ func encodeSettings(w io.Writer, st *settingsState) error {
 		fmt.Fprintf(&buf, "[%s]\n", toml.Key{section.TOMLTable})
 		for _, def := range section.Options {
 			buf.WriteString("  ")
-			if err := enc.Encode(map[string]string{def.TOMLKey: st.text(def)}); err != nil {
+			if err := enc.Encode(map[string]string{def.TOMLKey: st.valueID(def)}); err != nil {
 				return err
 			}
 		}
@@ -31,50 +32,66 @@ func encodeSettings(w io.Writer, st *settingsState) error {
 	return err
 }
 
-func decodeSettings(path string) (settingsState, error) {
+func decodeSettings(path string) (settingsState, []string, error) {
 	st := defaultSettings()
 	var tables map[string]any
-	_, err := toml.DecodeFile(path, &tables)
-	if err != nil {
-		return st, fmt.Errorf("could not parse config: %w", err)
+	if _, err := toml.DecodeFile(path, &tables); err != nil {
+		return st, nil, fmt.Errorf("could not parse config: %w", err)
 	}
-	for _, section := range settingsSections {
-		for name, raw := range tables {
-			// The original struct decoder accepted case-insensitive names.
-			if !strings.EqualFold(name, section.TOMLTable) {
-				continue
-			}
-			fields, ok := raw.(map[string]any)
-			if !ok {
-				return st, fmt.Errorf("could not parse config: %s must be a table", name)
-			}
-			if err := decodeSettingsSection(fields, section, &st); err != nil {
-				return st, err
-			}
+	var warnings []string
+	for _, name := range slices.Sorted(maps.Keys(tables)) {
+		idx := slices.IndexFunc(settingsSections, func(section settingsSection) bool {
+			return strings.EqualFold(name, section.TOMLTable)
+		})
+		if idx < 0 {
+			warnings = append(warnings, fmt.Sprintf("unknown config section %q", name))
+			continue
 		}
+		fields, ok := tables[name].(map[string]any)
+		if !ok {
+			return st, nil, fmt.Errorf("could not parse config: %s must be a table", name)
+		}
+		warnings = append(warnings, decodeSettingsSection(fields, settingsSections[idx], &st)...)
 	}
-	return st, nil
+	return st, warnings, nil
 }
 
-func decodeSettingsSection(fields map[string]any, section settingsSection, st *settingsState) error {
-	for _, def := range section.Options {
-		for name, field := range fields {
-			if !strings.EqualFold(name, def.TOMLKey) {
-				continue
+func decodeSettingsSection(fields map[string]any, section settingsSection, st *settingsState) []string {
+	var warnings []string
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		path := section.TOMLTable + "." + name
+		option := slices.IndexFunc(section.Options, func(def settingDef) bool {
+			return strings.EqualFold(name, def.TOMLKey)
+		})
+		if option < 0 {
+			if !obsoleteColorSetting(section.TOMLTable, strings.ToLower(name)) {
+				warnings = append(warnings, fmt.Sprintf("unknown config key %q", path))
 			}
-			value, ok := field.(string)
-			if !ok {
-				return fmt.Errorf("could not parse config: %s.%s must be a string", section.TOMLTable, name)
-			}
-			if value == "" {
-				continue
-			}
-			idx := slices.Index(def.Values, value)
-			if idx < 0 {
-				return fmt.Errorf("invalid value %q for %q", value, def.ID)
-			}
-			st.values[def.ID] = idx
+			continue
 		}
+		value, ok := fields[name].(string)
+		if !ok {
+			warnings = append(warnings, fmt.Sprintf("config value for %q must be a string", path))
+			continue
+		}
+		if value == "" {
+			continue
+		}
+		def := section.Options[option]
+		idx := slices.IndexFunc(def.Values, func(choice settingValue) bool {
+			return value == choice.ID || value == choice.Legacy
+		})
+		if idx < 0 {
+			warnings = append(warnings, fmt.Sprintf("unknown config value %q for %q", value, path))
+			continue
+		}
+		st.values[def.ID] = idx
 	}
-	return nil
+	return warnings
+}
+
+// These overrides were retired when themes took ownership of all colors.
+func obsoleteColorSetting(section, key string) bool {
+	return (section == "appearance" && (key == "status_bar_color" || key == "active_pane_border")) ||
+		(section == "copy" && key == "status_line_color")
 }

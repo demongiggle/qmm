@@ -41,7 +41,7 @@ func TestConfigRecoveryWarnsOnlyFirstClient(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.toml")
 	t.Setenv("QMM_CONFIG", configPath)
-	broken := "[appearance]\ncursor_shape = \"Triangle\"\n"
+	broken := "[appearance\ncursor_shape = \"block\"\n"
 	if err := os.WriteFile(configPath, []byte(broken), 0o600); err != nil {
 		t.Fatalf("write broken config: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestConfigRecoveryWarnsOnlyFirstClient(t *testing.T) {
 		t.Fatalf("backup = %q, %v; want broken config", backup, err)
 	}
 	raw, err := os.ReadFile(configPath)
-	if err != nil || !strings.Contains(string(raw), `cursor_shape = "Block"`) {
+	if err != nil || !strings.Contains(string(raw), `cursor_shape = "block"`) {
 		t.Fatalf("default config = %q, %v; want steady block", raw, err)
 	}
 	logPath := filepath.Join(filepath.Dir(sock), "server.log")

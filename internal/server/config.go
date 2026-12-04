@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -87,8 +88,8 @@ func recoverBrokenConfig(path, reason string) *configWarning {
 	}
 }
 
-// loadConfig creates a default file when absent, loads valid values, and
-// recovers from broken files by preserving them and restoring defaults.
+// loadConfig creates a default file when absent. Invalid keys and values
+// warn while valid settings load. Malformed files are backed up and replaced.
 func loadConfig(path string) (settingsState, *configWarning) {
 	defaults := defaultSettings()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -109,9 +110,12 @@ func loadConfig(path string) (settingsState, *configWarning) {
 		return defaults, recoverBrokenConfig(path, fmt.Sprintf("could not read config: %v", err))
 	}
 
-	st, err := decodeSettings(path)
+	st, warnings, err := decodeSettings(path)
 	if err != nil {
 		return defaults, recoverBrokenConfig(path, err.Error())
+	}
+	if len(warnings) != 0 {
+		return st, &configWarning{Reason: strings.Join(warnings, ". "), ConfigPath: path}
 	}
 	return st, nil
 }

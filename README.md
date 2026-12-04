@@ -307,15 +307,16 @@ The built-in themes mirror qcode's catalog:
 | GitHub | `github-dark` | `github-light` |
 
 Values are shared by all attached clients for the server's lifetime and are
-saved immediately to `$XDG_CONFIG_HOME/qmm/config.toml` (or
-`~/.config/qmm/config.toml`); `QMM_CONFIG` overrides the full file path.
-The file is created with defaults on first server start and read on later
-starts. Missing keys use defaults and unknown keys are ignored. A successful
-`r` / `Ctrl-r` reload applies external edits to every client and closes the
-settings page. If the file is broken, qmm backs it up as
-`config.toml.<timestamp>.bak`, writes a fresh default, logs the reason and paths
-in `server.log`, and shows a one-time warning dialog on the first attached
-client.
+saved automatically to `$XDG_CONFIG_HOME/qmm/config.toml` (or
+`~/.config/qmm/config.toml`). `QMM_CONFIG` overrides the full file path.
+The first server start creates the file with defaults. Saves write stable
+setting IDs, and qmm still reads the legacy values written by earlier releases.
+Missing keys use defaults. Unknown keys and invalid values produce warnings
+while valid settings still load. A successful `r` / `Ctrl-r` reload applies
+external edits to every client and closes the settings page. If the file is
+malformed, qmm backs it up as `config.toml.<timestamp>.bak` and writes fresh
+defaults. Startup warnings appear once on the first attached client and are
+logged in `server.log`.
 
 ### Saved layouts
 
@@ -390,9 +391,10 @@ until you copy it or click elsewhere.
 | `y`, Enter, `Ctrl-c` with selection | Copy the selection and leave copy mode |
 | `q`, `Esc`, `Ctrl-c` with no selection | Leave copy mode without copying |
 
-The copy key is configured in the **Copy mode** settings section (or as
-`copy_key` under `[copy]` in `config.toml`) and accepts `Ctrl-Y` (default),
-`Ctrl-Shift-X`, `Ctrl-Shift-C`, or `Ctrl-Insert`. The default is a single
+The **Copy mode** settings section offers `Ctrl-Y` (default),
+`Ctrl-Shift-X`, `Ctrl-Shift-C`, and `Ctrl-Insert`. The corresponding
+`copy_key` IDs under `[copy]` in `config.toml` are `ctrl-y`,
+`ctrl-shift-x`, `ctrl-shift-c`, and `ctrl-insert`. The default is a single
 control byte (`^Y`) that every terminal forwards untouched, whereas
 modified-letter chords are regularly claimed by the host terminal for its own
 clipboard — or collapsed to the unmodified key — long before qmm's pty sees
