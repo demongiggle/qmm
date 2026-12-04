@@ -310,24 +310,24 @@ func TestThemeConfigRoundTripAndValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid theme recovers", func(t *testing.T) {
+	t.Run("invalid theme falls back and preserves other settings", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config.toml")
-		if err := os.WriteFile(path, []byte("[appearance]\ntheme = \"not-a-theme\"\n"), 0o600); err != nil {
+		body := "[appearance]\ntheme = \"not-a-theme\"\ncursor_blink = \"on\"\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		st, warning := loadConfig(path)
-		if warning == nil {
-			t.Fatal("invalid theme did not produce a config warning")
-		}
-		var fc map[string]map[string]string
-		if _, err := toml.DecodeFile(path, &fc); err != nil {
-			t.Fatalf("recovered config invalid: %v", err)
+		if warning == nil || warning.BackupPath != "" || !strings.Contains(warning.Reason, "appearance.theme") {
+			t.Fatalf("invalid theme warning = %+v", warning)
 		}
 		if got := st.themePalette().ID; got != "default" {
 			t.Fatalf("fallback theme = %q, want default", got)
 		}
-		if fc["appearance"]["theme"] != "default" {
-			t.Fatalf("recovered config theme = %q, want default", fc["appearance"]["theme"])
+		if !st.cursorBlink() {
+			t.Fatal("invalid theme reset the valid cursor blink setting")
+		}
+		if raw, err := os.ReadFile(path); err != nil || string(raw) != body {
+			t.Fatalf("reading invalid theme rewrote the config: %q, %v", raw, err)
 		}
 	})
 }

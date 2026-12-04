@@ -80,10 +80,10 @@ func TestLoadConfigCreatesDefaultsAndRoundTrips(t *testing.T) {
 func TestSettingsConfigFixture(t *testing.T) {
 	fixture := filepath.Join("testdata", "settings.toml")
 	want := map[settingID]string{
-		settingTheme: "dracula", settingStatusClock: "Off", settingCursorShape: "Bar", settingCursorBlink: "On",
-		settingPaneNumberTime: "5s", settingDoubleClickZoom: "Off", settingResizeStep: "4 cells",
-		settingAutoNameWindows: "Off", settingConfirmShutdown: "Off",
-		settingCopyKey: "Ctrl-Insert",
+		settingTheme: "dracula", settingStatusClock: "off", settingCursorShape: "bar", settingCursorBlink: "on",
+		settingPaneNumberTime: "5s", settingDoubleClickZoom: "off", settingResizeStep: "4",
+		settingAutoNameWindows: "off", settingConfirmShutdown: "off",
+		settingCopyKey: "ctrl-insert",
 	}
 	// loadConfig can recover a broken file in place, so load a temporary copy.
 	raw, err := os.ReadFile(fixture)
@@ -103,10 +103,10 @@ func TestSettingsConfigFixture(t *testing.T) {
 		for _, section := range settingsSections {
 			for _, def := range section.Options {
 				value, ok := want[def.ID]
-				if !ok || len(def.Values) > 1 && value == def.Values[def.Default] {
+				if !ok || len(def.Values) > 1 && value == def.Values[def.Default].ID {
 					t.Fatalf("provide a non-default fixture value for %s", def.ID)
 				}
-				if got := st.text(def); got != value {
+				if got := st.valueID(def); got != value {
 					t.Errorf("%s = %q, want %q", def.ID, got, value)
 				}
 			}
@@ -114,16 +114,101 @@ func TestSettingsConfigFixture(t *testing.T) {
 		return st
 	}
 	st := loadAndCheck()
+	before, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, raw) {
+		t.Fatalf("loading changed the legacy file: %q, %v", before, err)
+	}
 	if err := writeConfig(path, &st); err != nil {
 		t.Fatal(err)
 	}
 	loadAndCheck()
-	saved, err := os.ReadFile(path)
+	var saved map[string]map[string]string
+	if _, err := toml.DecodeFile(path, &saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, section := range settingsSections {
+		for _, def := range section.Options {
+			if got := saved[section.TOMLTable][def.TOMLKey]; got != want[def.ID] {
+				t.Errorf("saved %s = %q, want canonical ID %q", def.ID, got, want[def.ID])
+			}
+		}
+	}
+}
+
+func TestLegacySettingSurvivesDisplayLabelChange(t *testing.T) {
+	original := settingsSections
+	settingsSections = append([]settingsSection(nil), original...)
+	t.Cleanup(func() { settingsSections = original })
+	for i, section := range settingsSections {
+		settingsSections[i].Options = append([]settingDef(nil), section.Options...)
+		for j, def := range section.Options {
+			if def.ID == settingResizeStep {
+				choices := append([]settingValue(nil), def.Values...)
+				choices[2].Label = "Four cells"
+				settingsSections[i].Options[j].Values = choices
+			}
+		}
+	}
+
+	raw, err := os.ReadFile(filepath.Join("testdata", "settings.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(saved, raw) {
-		t.Errorf("saved config differs from the established format:\n%s", saved)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	def, _ := settingByID(settingResizeStep)
+	st, warning := loadConfig(path)
+	if warning != nil || st.label(def) != "Four cells" || st.resizeStepCells() != 4 || st.showClock() {
+		t.Fatalf("legacy load: label = %q, resize step = %d, clock = %t, warning = %v", st.label(def), st.resizeStepCells(), st.showClock(), warning)
+	}
+	if err := writeConfig(path, &st); err != nil {
+		t.Fatal(err)
+	}
+	var saved map[string]map[string]string
+	if _, err := toml.DecodeFile(path, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if got := saved["layout"]["keyboard_resize_step"]; got != "4" {
+		t.Fatalf("saved resize step = %q, want stable ID 4", got)
+	}
+	roundTrip, warning := loadConfig(path)
+	if warning != nil || roundTrip.label(def) != "Four cells" || roundTrip.showClock() {
+		t.Fatalf("reloading canonical values lost settings: warning=%v label=%q clock=%t", warning, roundTrip.label(def), roundTrip.showClock())
+	}
+}
+
+func TestUnknownSettingsWarnWithoutResettingValidValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[appearance]
+cursor_shape = "Triangle"
+cursor_blink = "On"
+status_bar_clock = "Off"
+typo = "yes"
+
+[layout]
+keyboard_resize_step = "4 cells"
+
+[panes]
+double_click_zoom = true
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, warning := loadConfig(path)
+	if warning == nil || warning.BackupPath != "" ||
+		!strings.Contains(warning.Reason, "appearance.cursor_shape") ||
+		!strings.Contains(warning.Reason, "appearance.typo") ||
+		!strings.Contains(warning.Reason, "panes.double_click_zoom") {
+		t.Fatalf("load warning = %+v, want all affected keys without recovery", warning)
+	}
+	if st.cursorShape() != protocol.CursorShapeBlock || !st.cursorBlink() || st.showClock() || st.resizeStepCells() != 4 {
+		t.Fatal("a stale setting reset other valid settings")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || string(raw) != body {
+		t.Fatalf("reading partially valid config rewrote it: %q, %v", raw, err)
 	}
 }
 
@@ -171,23 +256,24 @@ copy_key = "Ctrl-Insert"
 			if _, ok := saved["copy"]["status_line_color"]; ok {
 				t.Error("saved config still contains status_line_color")
 			}
-			if saved["appearance"]["theme"] != themeID || saved["appearance"]["cursor_shape"] != "Bar" ||
-				saved["copy"]["copy_key"] != "Ctrl-Insert" {
+			if saved["appearance"]["theme"] != themeID || saved["appearance"]["cursor_shape"] != "bar" ||
+				saved["copy"]["copy_key"] != "ctrl-insert" {
 				t.Errorf("saved config lost supported settings: %+v", saved)
 			}
 		})
 	}
 }
 
-func TestLoadConfigIgnoresUnknownAndMissingKeys(t *testing.T) {
+func TestLoadConfigWarnsOnUnknownKeysAndDefaultsMissingKeys(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "[Appearance]\nunknown_key = [1, 2]\nCURSOR_SHAPE = \"Bar\"\ncursor_blink = \"\"\n[future.options]\nflags = [true]\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("write partial config: %v", err)
 	}
 	st, warning := loadConfig(path)
-	if warning != nil {
-		t.Fatalf("partial config produced warning: %+v", *warning)
+	if warning == nil || warning.BackupPath != "" ||
+		!strings.Contains(warning.Reason, "appearance.unknown_key") || !strings.Contains(warning.Reason, "future") {
+		t.Fatalf("partial config warning = %+v, want unknown key and section", warning)
 	}
 	if st.cursorShape() != protocol.CursorShapeBar {
 		t.Fatalf("cursor shape = %d, want bar", st.cursorShape())
@@ -200,9 +286,7 @@ func TestLoadConfigIgnoresUnknownAndMissingKeys(t *testing.T) {
 func TestLoadConfigRecoversBrokenFiles(t *testing.T) {
 	cases := map[string]string{
 		"wrong section type": "appearance = 1\n",
-		"wrong option type":  "[appearance]\ncursor_blink = true\n",
 		"parse error":        "[appearance\ncursor_shape = \"Block\"\n",
-		"invalid value":      "[appearance]\ncursor_shape = \"Triangle\"\n",
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -229,7 +313,7 @@ func TestLoadConfigRecoversBrokenFiles(t *testing.T) {
 			if _, err := toml.Decode(string(raw), &fc); err != nil {
 				t.Fatalf("recovered config is not valid TOML: %v", err)
 			}
-			if fc["appearance"]["cursor_shape"] != "Block" || fc["appearance"]["cursor_blink"] != "Off" {
+			if fc["appearance"]["cursor_shape"] != "block" || fc["appearance"]["cursor_blink"] != "off" {
 				t.Fatalf("recovered defaults = shape:%q blink:%q", fc["appearance"]["cursor_shape"], fc["appearance"]["cursor_blink"])
 			}
 			if st.cursorShape() != protocol.CursorShapeBlock || st.cursorBlink() {
@@ -254,8 +338,8 @@ func TestSettingsAdjustAutoSavesAllValues(t *testing.T) {
 	if _, err := toml.DecodeFile(s.configPath, &fc); err != nil {
 		t.Fatalf("decode saved config: %v", err)
 	}
-	if fc["appearance"]["cursor_shape"] != "Underline" {
-		t.Fatalf("saved cursor shape = %q, want Underline", fc["appearance"]["cursor_shape"])
+	if fc["appearance"]["cursor_shape"] != "underline" {
+		t.Fatalf("saved cursor shape = %q, want underline", fc["appearance"]["cursor_shape"])
 	}
 	for _, section := range settingsSections {
 		for _, def := range section.Options {
