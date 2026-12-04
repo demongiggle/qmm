@@ -58,7 +58,8 @@ type session struct {
 	panePalette atomic.Pointer[theme.Palette]
 
 	// exitCh receives pane IDs whose child process has exited.
-	exitCh chan int
+	exitCh   chan int
+	stopping <-chan struct{}
 	// onOutput is called after a pane produces output; used to schedule a
 	// re-render. May be nil in tests.
 	onOutput func()
@@ -189,7 +190,10 @@ func (s *session) spawnPaneCommand(dir string, argv []string, cols, rows int) (*
 			_ = os.Remove(script)
 		}
 		if s.exitCh != nil {
-			s.exitCh <- id
+			select {
+			case s.exitCh <- id:
+			case <-s.stopping:
+			}
 		}
 	}()
 	if line != "" {
