@@ -72,69 +72,11 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 
 // handleAction applies a message that passed the client-local interaction rules.
 func (s *Server) handleAction(c *clientConn, action any) {
-	if s.activeWindowFrozen() {
-		switch action.(type) {
-		case protocol.ActionSelectWindow, protocol.ActionNextWindow, protocol.ActionPrevWindow, protocol.ActionNewWindow, sessionListResult:
-		default:
-			return
-		}
+	if result, ok := action.(sessionListResult); ok {
+		s.handleSessionListResult(c, result)
+		return
 	}
-	switch msg := action.(type) {
-	case protocol.ActionFocus:
-		s.focusAt(msg.X, msg.Y)
-	case protocol.ActionSelectWindow:
-		s.selectWindow(msg.Index)
-	case protocol.ActionNewWindow:
-		s.newWindow()
-	case protocol.ActionSplit:
-		if msg.Vertical {
-			s.splitActive(layout.Vertical)
-		} else {
-			s.splitActive(layout.Horizontal)
-		}
-	case protocol.ActionKillPane:
-		s.killActivePane()
-	case protocol.ActionNextWindow:
-		s.cycleWindow(1)
-	case protocol.ActionPrevWindow:
-		s.cycleWindow(-1)
-	case protocol.ActionCyclePane:
-		s.cyclePane()
-	case protocol.ActionToggleZoom:
-		s.toggleZoom()
-	case protocol.ActionTogglePaneZoom:
-		s.togglePaneZoom(msg.PaneID)
-	case protocol.ActionResizePane:
-		s.resizePane(msg.Direction, msg.Delta)
-	case protocol.ActionDragStart:
-		s.dragStart(c, msg.Splitter)
-	case protocol.ActionDragUpdate:
-		s.dragUpdate(c, msg.Splitter, msg.Delta)
-	case protocol.ActionDragEnd:
-		s.dragEnd(c, msg.Splitter)
-	case protocol.ActionWindowDragStart:
-		s.windowDragStart(c, msg.Index, msg.Slot)
-	case protocol.ActionWindowDragUpdate:
-		s.windowDragUpdate(c, msg.Slot)
-	case protocol.ActionWindowDragEnd:
-		s.windowDragEnd(c, msg.Slot)
-	case protocol.ActionWindowDragCancel:
-		s.windowDragCancel(c)
-	case protocol.ActionWheel:
-		s.handleWheel(c, msg.Delta)
-	case protocol.ActionSelectStart:
-		s.handleSelectStart(c, msg.X, msg.Y)
-	case protocol.ActionSelectUpdate:
-		s.handleSelectUpdate(c, msg.X, msg.Y)
-	case protocol.ActionMovePanePreview:
-		s.handleMovePanePreview(c, msg.PaneID, msg.TargetWindow, msg.TargetPane)
-	case protocol.ActionMovePaneCommit:
-		s.handleMovePaneCommit(c, msg.PaneID, msg.TargetWindow, msg.TargetPane)
-	case protocol.ActionMovePaneCancel:
-		s.handleMovePaneCancel(c)
-	case sessionListResult:
-		s.handleSessionListResult(c, msg)
-	}
+	protocol.DispatchAction(actionTarget{s: s, c: c}, action, s.activeWindowFrozen())
 }
 
 // forceKillPane is an internal message used to escalate a kill after a timeout.

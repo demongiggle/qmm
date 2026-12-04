@@ -95,10 +95,11 @@ type clientMsg struct {
 }
 
 type clientConn struct {
-	conn  net.Conn
-	codec *protocol.Codec
-	cols  int
-	rows  int
+	conn    net.Conn
+	codec   *protocol.Codec
+	cols    int
+	rows    int
+	welcome protocol.Welcome
 
 	done chan struct{}
 
@@ -282,6 +283,14 @@ func (s *Server) acceptLoop(out chan<- *clientConn) {
 				_ = c.conn.Close()
 				return
 			}
+			c.welcome = protocol.Negotiate(hello)
+			if c.welcome.ProtocolError != "" {
+				_ = c.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				_ = c.codec.Send(c.welcome)
+				_ = c.conn.Close()
+				return
+			}
+			c.codec.SetCapabilities(c.welcome.Capabilities)
 			c.cols, c.rows = hello.Cols, hello.Rows
 			select {
 			case out <- c:
@@ -302,7 +311,8 @@ func (s *Server) registerClient(c *clientConn) {
 		s.pendingConfigWarning = nil
 	}
 	// Welcome carries the effective size; the following frames tell the rest.
-	_ = c.codec.Send(protocol.Welcome{Cols: s.cols, Rows: s.rows})
+	c.welcome.Cols, c.welcome.Rows = s.cols, s.rows
+	_ = c.codec.Send(c.welcome)
 	s.needFull = true
 	go c.sendLoop(s)
 	go s.readLoop(c)

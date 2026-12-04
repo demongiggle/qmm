@@ -7,6 +7,7 @@ import (
 	"encoding/gob"
 	"fmt"
 	"net"
+	"reflect"
 	"sync"
 )
 
@@ -53,9 +54,11 @@ func RGBColor(r, g, b int32) int32 {
 
 // Hello is the first message sent by a client after connecting.
 type Hello struct {
-	Term string
-	Cols int
-	Rows int
+	Term            string
+	Cols            int
+	Rows            int
+	ProtocolVersion uint16
+	Capabilities    Capabilities
 }
 
 // Input carries raw bytes typed by the user destined for the active pane.
@@ -218,8 +221,11 @@ type ActionMovePaneCancel struct{}
 
 // Welcome is sent in reply to Hello.
 type Welcome struct {
-	Cols int // effective (minimum) session size
-	Rows int
+	Cols            int // effective (minimum) session size
+	Rows            int
+	ProtocolVersion uint16
+	Capabilities    Capabilities
+	ProtocolError   string
 }
 
 // Cell describes one terminal cell. FG/BG are ColorDefault for the terminal
@@ -317,63 +323,35 @@ type SwitchSession struct {
 	Create bool
 }
 
-func init() {
-	gob.Register(Hello{})
-	gob.Register(Input{})
-	gob.Register(Resize{})
-	gob.Register(Detach{})
-	gob.Register(Shutdown{})
-	gob.Register(InfoRequest{})
-	gob.Register(ActionFocus{})
-	gob.Register(ActionSelectWindow{})
-	gob.Register(ActionNewWindow{})
-	gob.Register(ActionSplit{})
-	gob.Register(ActionKillPane{})
-	gob.Register(ActionNextWindow{})
-	gob.Register(ActionPrevWindow{})
-	gob.Register(ActionCyclePane{})
-	gob.Register(ActionToggleZoom{})
-	gob.Register(ActionTogglePaneZoom{})
-	gob.Register(ActionResizePane{})
-	gob.Register(ActionDragStart{})
-	gob.Register(ActionDragUpdate{})
-	gob.Register(ActionDragEnd{})
-	gob.Register(ActionWindowDragStart{})
-	gob.Register(ActionWindowDragUpdate{})
-	gob.Register(ActionWindowDragEnd{})
-	gob.Register(ActionWindowDragCancel{})
-	gob.Register(ActionWheel{})
-	gob.Register(ActionSelectStart{})
-	gob.Register(ActionSelectUpdate{})
-	gob.Register(ActionMovePanePreview{})
-	gob.Register(ActionMovePaneCommit{})
-	gob.Register(ActionMovePaneCancel{})
-
-	gob.Register(Welcome{})
-	gob.Register(Frame{})
-	gob.Register(Notice{})
-	gob.Register(Clipboard{})
-	gob.Register(Goodbye{})
-	gob.Register(SessionInfo{})
-	gob.Register(SwitchSession{})
-}
-
 // Codec wraps a net.Conn with gob encoding. Reads are unsynchronised (one
 // goroutine); writes are serialised with a mutex.
 type Codec struct {
-	conn net.Conn
-	enc  *gob.Encoder
-	dec  *gob.Decoder
-	wmu  sync.Mutex
+	enc          *gob.Encoder
+	dec          *gob.Decoder
+	wmu          sync.Mutex
+	capabilities Capabilities
 }
 
 // NewCodec returns a Codec wrapping conn.
 func NewCodec(conn net.Conn) *Codec {
-	return &Codec{conn: conn, enc: gob.NewEncoder(conn), dec: gob.NewDecoder(conn)}
+	return &Codec{enc: gob.NewEncoder(conn), dec: gob.NewDecoder(conn)}
+}
+
+// SetCapabilities sets the negotiated capabilities before application I/O starts.
+func (c *Codec) SetCapabilities(caps Capabilities) {
+	c.capabilities = caps
+}
+
+// Capabilities reports the extensions available on this connection.
+func (c *Codec) Capabilities() Capabilities {
+	return c.capabilities
 }
 
 // Send encodes and writes a single message.
 func (c *Codec) Send(msg interface{}) error {
+	if err := c.checkCapability(reflect.TypeOf(msg)); err != nil {
+		return err
+	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	// Encode the interface pointer so gob transmits the concrete type's
@@ -388,86 +366,25 @@ func (c *Codec) Recv() (interface{}, error) {
 	if err := c.dec.Decode(&msg); err != nil {
 		return nil, fmt.Errorf("protocol: decode: %w", err)
 	}
-	return derefMessage(msg), nil
+	typ := reflect.TypeOf(msg)
+	if err := c.checkCapability(typ); err != nil {
+		return nil, err
+	}
+	if typ != nil && typ.Kind() == reflect.Pointer {
+		value := reflect.ValueOf(msg)
+		if _, registered := wireMessages[typ.Elem()]; registered && !value.IsNil() {
+			msg = value.Elem().Interface()
+		}
+	}
+	return msg, nil
 }
 
-func derefMessage(msg interface{}) interface{} {
-	switch m := msg.(type) {
-	case *Hello:
-		return *m
-	case *Input:
-		return *m
-	case *Resize:
-		return *m
-	case *Detach:
-		return *m
-	case *Shutdown:
-		return *m
-	case *InfoRequest:
-		return *m
-	case *ActionFocus:
-		return *m
-	case *ActionSelectWindow:
-		return *m
-	case *ActionNewWindow:
-		return *m
-	case *ActionSplit:
-		return *m
-	case *ActionKillPane:
-		return *m
-	case *ActionNextWindow:
-		return *m
-	case *ActionPrevWindow:
-		return *m
-	case *ActionCyclePane:
-		return *m
-	case *ActionToggleZoom:
-		return *m
-	case *ActionTogglePaneZoom:
-		return *m
-	case *ActionResizePane:
-		return *m
-	case *ActionDragStart:
-		return *m
-	case *ActionDragUpdate:
-		return *m
-	case *ActionDragEnd:
-		return *m
-	case *ActionWindowDragStart:
-		return *m
-	case *ActionWindowDragUpdate:
-		return *m
-	case *ActionWindowDragEnd:
-		return *m
-	case *ActionWindowDragCancel:
-		return *m
-	case *ActionWheel:
-		return *m
-	case *ActionSelectStart:
-		return *m
-	case *ActionSelectUpdate:
-		return *m
-	case *ActionMovePanePreview:
-		return *m
-	case *ActionMovePaneCommit:
-		return *m
-	case *ActionMovePaneCancel:
-		return *m
-	case *Welcome:
-		return *m
-	case *Frame:
-		return *m
-	case *Notice:
-		return *m
-	case *Clipboard:
-		return *m
-	case *Goodbye:
-		return *m
-	case *SessionInfo:
-		return *m
-	case *SwitchSession:
-		return *m
-	default:
-		return msg
+func (c *Codec) checkCapability(typ reflect.Type) error {
+	if typ != nil && typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
 	}
+	if required := wireMessages[typ].requires; c.capabilities&required != required {
+		return fmt.Errorf("protocol: %v requires capabilities %#x", typ, required)
+	}
+	return nil
 }

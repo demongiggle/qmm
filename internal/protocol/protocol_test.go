@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/gob"
 	"errors"
 	"io"
@@ -10,6 +11,36 @@ import (
 	"reflect"
 	"testing"
 )
+
+type focusActionTarget struct {
+	ActionTarget
+	x, y int
+}
+
+func (t *focusActionTarget) Focus(x, y int) {
+	t.x, t.y = x, y
+}
+
+func TestRegisteredActionDecodesAndDispatches(t *testing.T) {
+	var wire bytes.Buffer
+	codec := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+	if err := codec.Send(&ActionFocus{X: 4, Y: 7}); err != nil {
+		t.Fatal(err)
+	}
+	action, err := codec.Recv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := &focusActionTarget{}
+	DispatchAction(target, action, true)
+	if target.x != 0 || target.y != 0 {
+		t.Fatal("focus changed on a frozen window")
+	}
+	DispatchAction(target, action, false)
+	if target.x != 4 || target.y != 7 {
+		t.Fatalf("focus = (%d, %d), want (4, 7)", target.x, target.y)
+	}
+}
 
 func TestDecodeLegacyAttach(t *testing.T) {
 	// These streams were captured with the unversioned codec at e8fc5bf.

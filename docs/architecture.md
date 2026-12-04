@@ -18,6 +18,20 @@ The paths below are relative to `internal/server` unless otherwise indicated.
 | Frame delivery | `broadcast` in `server.go` composes each client's view. `clientView.compose` in `compose.go` diffs against that client's previous grid. `enqueueFrame` in `server.go` coalesces pending deltas. `attach.applyFrame` in `internal/client/render.go` updates the local terminal. | `connection_test.go` · `TestConnectionSlowClientKeepsDeltasAndDoesNotBlockPeer` |
 | Settings and saved layouts | Add each option and its TOML key to `settingsSections` in `settings.go`. `settings_toml.go` uses that catalog for both save and load. `config.go` owns atomic writes and invalid-file recovery. `restoreLayout` in `layouts.go` creates a window from a saved tree. The settings and layouts menus hold each client's cursor and editing state. | `config_test.go` · `TestSettingsConfigFixture`. `persistence_behavior_test.go` · `TestExistingConfigControlsRenderedAndInteractiveBehavior`, `TestSavedLayoutV1RestoresThroughMenu` |
 
+## Attach protocol
+
+The client advertises its protocol version and optional capability bits in
+`Hello`. The server replies in `Welcome` with the selected version and shared
+capabilities. A missing version selects the original gob protocol in either
+direction. An incompatible nonzero version is reported during attach using
+the existing `Welcome` message type so the client can display the error.
+
+Add actions to the registry in `internal/protocol/actions.go`. The registry
+owns the gob type, normalization and dispatch. Assign an unused capability bit
+to optional messages introduced after the legacy baseline. The codec requires
+that bit on send and receive. A sender can inspect the negotiated capabilities
+before selecting an optional operation.
+
 ## Where history comes from
 
 The VT parses PTY output and owns the live screen and cursor. When a
