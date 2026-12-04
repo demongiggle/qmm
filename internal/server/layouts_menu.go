@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -19,16 +20,36 @@ func (s *Server) openLayoutsMenu(c *clientConn) {
 	c.prefixBuf = nil
 	c.clearRepeat()
 
-	warning := s.reloadLayouts()
 	c.openOverlay(menuLayouts)
-	c.layoutsList = append([]savedLayout(nil), s.layouts...)
-	if warning != nil {
-		c.layoutsError = layoutWarningMessage(*warning)
-	} else if s.layoutsErr != "" {
-		c.layoutsError = s.layoutsErr
+	finish := s.layoutMenuOperation(c, "Loading saved layouts")
+	s.reloadLayouts(func() {
+		if finish() {
+			s.syncLayoutsMenuClients("")
+			c.layoutsError = s.layoutsErr
+			s.broadcast()
+		}
+	})
+}
+
+// layoutMenuOperation lets a client close a slow menu and discards completion
+// feedback if that attachment leaves or opens a different menu.
+func (s *Server) layoutMenuOperation(c *clientConn, message string) func() bool {
+	generation := c.menuGeneration
+	if s.persistence != nil {
+		c.layoutsPending = true
+		c.layoutsMessage = message
+		c.forceFull = true
+		s.broadcast()
 	}
-	c.forceFull = true
-	s.broadcast()
+	return func() bool {
+		if !s.clientAttached(c) || c.menu != menuLayouts || c.menuGeneration != generation {
+			return false
+		}
+		c.layoutsPending = false
+		c.layoutsMessage = ""
+		c.forceFull = true
+		return true
+	}
 }
 
 func (s *Server) closeLayoutsMenu(c *clientConn) {
@@ -70,6 +91,13 @@ func (s *Server) startLayoutsNaming(c *clientConn) {
 }
 
 func (s *Server) handleLayoutsMenuInput(c *clientConn, data []byte) {
+	if c.layoutsPending {
+		switch string(data) {
+		case "\x1b", "\x03", "q", "Q", "L", "\x01L":
+			s.closeLayoutsMenu(c)
+		}
+		return
+	}
 	if c.layoutsConfirmOverwrite != "" || c.layoutsConfirmDelete != "" {
 		s.handleLayoutsConfirmInput(c, data)
 		return
@@ -121,7 +149,7 @@ func (s *Server) handleLayoutsConfirmInput(c *clientConn, data []byte) {
 			return
 		}
 		if name := c.layoutsConfirmOverwrite; name != "" {
-			s.saveLayoutNamed(c, name)
+			s.saveLayoutNamed(c, name, true)
 		}
 	case "n", "N", "\x1b", "\x03":
 		if name := c.layoutsConfirmOverwrite; name != "" {
@@ -176,7 +204,7 @@ func (s *Server) handleLayoutsNamingInput(c *clientConn, data []byte) {
 				s.broadcast()
 				return
 			}
-			s.saveLayoutNamed(c, name)
+			s.saveLayoutNamed(c, name, false)
 			return
 		case 0x7f, 0x08:
 			if len(c.layoutsInput) > 0 {
@@ -203,30 +231,42 @@ func (s *Server) handleLayoutsNamingInput(c *clientConn, data []byte) {
 	}
 }
 
-func (s *Server) saveLayoutNamed(c *clientConn, name string) {
-	_, existed, err := s.saveCurrentLayout(name)
-	if err != nil {
-		c.layoutsError = err.Error()
-		c.layoutsNaming = true
-		c.layoutsInput = name
+func (s *Server) saveLayoutNamed(c *clientConn, name string, overwrite bool) {
+	finish := s.layoutMenuOperation(c, "Saving layout")
+	s.saveCurrentLayout(name, overwrite, func(_ savedLayout, existed bool, err error) {
+		current := finish()
+		if err == nil {
+			s.syncLayoutsMenuClients(name)
+		}
+		if !current {
+			s.broadcast()
+			return
+		}
 		c.layoutsConfirmOverwrite = ""
-		c.layoutsMessage = ""
-		c.forceFull = true
+		switch {
+		case errors.Is(err, errLayoutExists):
+			// Another attachment may have saved this name while this client
+			// was editing it. Require the usual overwrite confirmation.
+			c.layoutsConfirmOverwrite = name
+			c.layoutsNaming = false
+			c.layoutsMessage = fmt.Sprintf("Layout %q exists — overwrite? y/n", name)
+			c.layoutsError = ""
+		case err != nil:
+			c.layoutsError = err.Error()
+			c.layoutsNaming = true
+			c.layoutsInput = name
+		default:
+			c.layoutsNaming = false
+			c.layoutsInput = ""
+			c.layoutsError = ""
+			verb := "Saved"
+			if existed {
+				verb = "Updated"
+			}
+			c.layoutsMessage = fmt.Sprintf("%s layout %q", verb, name)
+		}
 		s.broadcast()
-		return
-	}
-	c.layoutsNaming = false
-	c.layoutsInput = ""
-	c.layoutsConfirmOverwrite = ""
-	c.layoutsError = ""
-	verb := "Saved"
-	if existed {
-		verb = "Updated"
-	}
-	c.layoutsMessage = fmt.Sprintf("%s layout %q", verb, name)
-	s.syncLayoutsMenuClients(name)
-	c.forceFull = true
-	s.broadcast()
+	})
 }
 
 func (s *Server) startLayoutsDelete(c *clientConn) {
@@ -246,20 +286,23 @@ func (s *Server) startLayoutsDelete(c *clientConn) {
 }
 
 func (s *Server) deleteLayoutNamed(c *clientConn, name string) {
-	if err := s.deleteSavedLayout(name); err != nil {
-		c.layoutsError = err.Error()
-		c.layoutsConfirmDelete = ""
-		c.layoutsMessage = ""
-		c.forceFull = true
+	finish := s.layoutMenuOperation(c, "Deleting layout")
+	s.deleteSavedLayout(name, func(err error) {
+		current := finish()
+		if err == nil {
+			s.syncLayoutsMenuClients("")
+		}
+		if current {
+			c.layoutsConfirmDelete = ""
+			c.layoutsError = ""
+			if err != nil {
+				c.layoutsError = err.Error()
+			} else {
+				c.layoutsMessage = fmt.Sprintf("Deleted layout %q", name)
+			}
+		}
 		s.broadcast()
-		return
-	}
-	c.layoutsConfirmDelete = ""
-	c.layoutsError = ""
-	c.layoutsMessage = fmt.Sprintf("Deleted layout %q", name)
-	s.syncLayoutsMenuClients("")
-	c.forceFull = true
-	s.broadcast()
+	})
 }
 
 // syncLayoutsMenuClients refreshes every open layout menu after a save or
@@ -296,11 +339,21 @@ func (s *Server) restoreSelectedLayout(c *clientConn) {
 		return
 	}
 	name := c.layoutsList[c.layoutsCursor].Name
-	idx := layoutIndex(s.layouts, name)
-	if idx < 0 {
-		s.reloadLayouts()
-		idx = layoutIndex(s.layouts, name)
+	if idx := layoutIndex(s.layouts, name); idx >= 0 {
+		s.restoreLayoutNamed(c, name)
+		return
 	}
+	finish := s.layoutMenuOperation(c, "Refreshing saved layouts")
+	s.reloadLayouts(func() {
+		if finish() {
+			s.syncLayoutsMenuClients("")
+			s.restoreLayoutNamed(c, name)
+		}
+	})
+}
+
+func (s *Server) restoreLayoutNamed(c *clientConn, name string) {
+	idx := layoutIndex(s.layouts, name)
 	if idx < 0 {
 		c.layoutsError = fmt.Sprintf("layout %q not found", name)
 		c.forceFull = true

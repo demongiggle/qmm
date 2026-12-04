@@ -10,8 +10,9 @@ import (
 // handlers and frame composition use the same menu cursors and selections.
 type clientView struct {
 	menuView
-	frames    frameDiff
-	forceFull bool
+	menuGeneration uint64
+	frames         frameDiff
+	forceFull      bool
 
 	// Border-drag state (client-initiated).
 	drag *splitterDrag
@@ -97,6 +98,7 @@ type menuView struct {
 
 	// prefix+L opens a saved-layout menu local to this client. The layouts
 	// themselves are shared and persisted; only the view state is per-client.
+	layoutsPending          bool
 	layoutsList             []savedLayout
 	layoutsCursor           int
 	layoutsTop              int
@@ -110,5 +112,6 @@ type menuView struct {
 
 // setMenu starts a fresh menu and releases the previous list and edit state.
 func (v *clientView) setMenu(menu overlayKind) {
+	v.menuGeneration++
 	v.menuView = menuView{menu: menu}
 }
