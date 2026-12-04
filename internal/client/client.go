@@ -74,21 +74,9 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 	cols, rows := screen.Size()
 	defer screen.Fini() // always restore the terminal
 
-	// Handshake.
-	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	if err := codec.Send(protocol.Hello{Term: os.Getenv("TERM"), Cols: cols, Rows: rows}); err != nil {
-		return nil, fmt.Errorf("qmm: handshake: %w", err)
-	}
-	_ = conn.SetWriteDeadline(time.Time{})
-	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	msg, err := codec.Recv()
-	_ = conn.SetReadDeadline(time.Time{})
+	welcome, err := attachHandshake(conn, codec, protocol.Hello{Term: os.Getenv("TERM"), Cols: cols, Rows: rows})
 	if err != nil {
-		return nil, fmt.Errorf("qmm: handshake: %w", err)
-	}
-	welcome, ok := msg.(protocol.Welcome)
-	if !ok {
-		return nil, fmt.Errorf("qmm: unexpected handshake reply from server")
+		return nil, err
 	}
 
 	msgs := make(chan interface{}, 64)
@@ -189,4 +177,28 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 		fmt.Fprintf(os.Stderr, "qmm: %s\n", reason)
 	}
 	return nil, nil
+}
+
+func attachHandshake(conn net.Conn, codec *protocol.Codec, size protocol.Hello) (protocol.Welcome, error) {
+	hello := protocol.ClientHello(size)
+	_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	defer conn.SetDeadline(time.Time{})
+	if err := codec.Send(hello); err != nil {
+		return protocol.Welcome{}, fmt.Errorf("qmm: handshake: %w", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	msg, err := codec.Recv()
+	if err != nil {
+		return protocol.Welcome{}, fmt.Errorf("qmm: handshake: %w", err)
+	}
+	welcome, ok := msg.(protocol.Welcome)
+	if !ok {
+		return protocol.Welcome{}, fmt.Errorf("qmm: unexpected handshake reply from server")
+	}
+	caps, err := hello.AcceptWelcome(welcome)
+	if err != nil {
+		return protocol.Welcome{}, fmt.Errorf("qmm: %w", err)
+	}
+	codec.SetCapabilities(caps)
+	return welcome, nil
 }
