@@ -73,7 +73,7 @@ func (st *selectionState) selectedText() string {
 // Every other message cancels the selection before it is applied.
 func selectionKeepsAlive(msg interface{}) bool {
 	switch msg.(type) {
-	case protocol.Input, protocol.ActionWheel, protocol.ActionSelectStart, protocol.ActionSelectUpdate:
+	case protocol.Input, protocol.KeyEvent, protocol.ActionWheel, protocol.ActionSelectStart, protocol.ActionSelectUpdate:
 		return true
 	}
 	return false

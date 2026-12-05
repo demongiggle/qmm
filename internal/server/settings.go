@@ -7,6 +7,7 @@ import (
 	"github.com/rivo/uniseg"
 
 	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/termkeys"
 	"github.com/demongiggle/qmm/internal/theme"
 )
 
@@ -657,23 +658,29 @@ func (c *compositor) drawSettingsLine(setCell helpSetCell, x, y, width int, line
 }
 
 // copyKeySequence maps the configured copy-selection key to the byte
-// sequence the client emits for it (see encodeKey in internal/client).
+// copyKeyEvent maps the configured copy key to its canonical KeyEvent.
 // Unknown or nil settings fall back to the default, Ctrl-Y.
-func copyKeySequence(st *settingsState) string {
+func copyKeyEvent(st *settingsState) protocol.KeyEvent {
 	def, ok := settingByID(settingCopyKey)
 	if !ok || st == nil {
-		return "\x19"
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'y', Mods: protocol.ModCtrl}
 	}
 	switch st.valueID(def) {
 	case "ctrl-y":
-		return "\x19"
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'y', Mods: protocol.ModCtrl}
 	case "ctrl-shift-x":
-		return "\x1b[27;6;120~"
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'x', Mods: protocol.ModCtrl | protocol.ModShift}
 	case "ctrl-shift-c":
-		return "\x1b[27;6;99~"
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'c', Mods: protocol.ModCtrl | protocol.ModShift}
 	case "ctrl-insert":
-		return "\x1b[2;5~"
+		return protocol.KeyEvent{Key: protocol.KeyInsert, Mods: protocol.ModCtrl}
 	default: // unknown value: keep the safest key
-		return "\x19"
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'y', Mods: protocol.ModCtrl}
 	}
+}
+
+// copyKeySequence returns the legacy wire byte sequence for the configured
+// copy key, derived from copyKeyEvent so both paths stay in sync.
+func copyKeySequence(st *settingsState) string {
+	return string(termkeys.EncodeWire(copyKeyEvent(st)))
 }

@@ -174,6 +174,42 @@ func TestRGBColor(t *testing.T) {
 	}
 }
 
+func TestKeyEventRequiresCapability(t *testing.T) {
+	ev := KeyEvent{Key: KeyEnter, Mods: ModShift}
+
+	// Without CapKeyEvent, sending or receiving KeyEvent must fail.
+	var wire bytes.Buffer
+	plain := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+	if err := plain.Send(ev); err == nil {
+		t.Fatal("Send(KeyEvent) succeeded without CapKeyEvent")
+	}
+
+	// Negotiating CurrentVersion enables CapKeyEvent on both ends.
+	hello := ClientHello(Hello{Term: "xterm-256color", Cols: 80, Rows: 24})
+	welcome := Negotiate(hello)
+	caps, err := hello.AcceptWelcome(welcome)
+	if err != nil {
+		t.Fatalf("AcceptWelcome: %v", err)
+	}
+	if caps&CapKeyEvent == 0 {
+		t.Fatalf("negotiated capabilities = %#x, missing CapKeyEvent", caps)
+	}
+
+	wire.Reset()
+	capable := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+	capable.SetCapabilities(caps)
+	if err := capable.Send(ev); err != nil {
+		t.Fatalf("Send(KeyEvent): %v", err)
+	}
+	got, err := capable.Recv()
+	if err != nil {
+		t.Fatalf("Recv(KeyEvent): %v", err)
+	}
+	if got != ev {
+		t.Fatalf("decoded KeyEvent = %+v, want %+v", got, ev)
+	}
+}
+
 type mismatchError struct {
 	got, want interface{}
 }

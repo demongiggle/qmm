@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"os"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/demongiggle/qmm/internal/layout"
 	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/termkeys"
 	"github.com/demongiggle/qmm/internal/vt10x"
 )
 
@@ -39,9 +41,9 @@ func TestTranslateAppCursor(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := string(translateAppCursor([]byte(tc.in), tc.app))
+			got := string(termkeys.TranslateAppCursor([]byte(tc.in), tc.app))
 			if got != tc.want {
-				t.Fatalf("translateAppCursor(%q, app=%v) = %q, want %q", tc.in, tc.app, got, tc.want)
+				t.Fatalf("TranslateAppCursor(%q, app=%v) = %q, want %q", tc.in, tc.app, got, tc.want)
 			}
 		})
 	}
@@ -111,6 +113,231 @@ func TestHomeEndForwardingRespectsAppCursorMode(t *testing.T) {
 	s3.handleInput(c3, []byte("\x1b[1;5A"))
 	if got, want := readPane(f3), "\x1b[1;5H\x1b[1;5A"; got != want {
 		t.Fatalf("modified pane input = %q, want %q", got, want)
+	}
+}
+
+func TestTranslateExtendedKeys(t *testing.T) {
+	cases := []struct {
+		name  string
+		in    string
+		kitty int
+		mok   int
+		want  string
+	}{
+		// Legacy mode: modified Enter collapses to CR (or ESC+CR with Alt).
+		{"legacy shift-enter", "\x1b[27;2;13~", 0, 0, "\r"},
+		{"legacy ctrl-enter", "\x1b[27;5;13~", 0, 0, "\r"},
+		{"legacy ctrl-shift-enter", "\x1b[27;6;13~", 0, 0, "\r"},
+		{"legacy alt-shift-enter", "\x1b[27;4;13~", 0, 0, "\x1b\r"},
+		{"legacy alt-ctrl-enter", "\x1b[27;7;13~", 0, 0, "\x1b\r"},
+		{"legacy alt-ctrl-shift-enter", "\x1b[27;8;13~", 0, 0, "\x1b\r"},
+		{"legacy ctrl-shift-c untouched", "\x1b[27;6;99~", 0, 0, "\x1b[27;6;99~"},
+
+		// xterm modifyOtherKeys (level 1 and 2): pass through unchanged.
+		{"mok1 shift-enter", "\x1b[27;2;13~", 0, 1, "\x1b[27;2;13~"},
+		{"mok2 ctrl-enter", "\x1b[27;5;13~", 0, 2, "\x1b[27;5;13~"},
+		{"mok2 ctrl-shift-enter", "\x1b[27;6;13~", 0, 2, "\x1b[27;6;13~"},
+		{"mok2 ctrl-shift-a", "\x1b[27;6;97~", 0, 2, "\x1b[27;6;97~"},
+
+		// Kitty keyboard protocol: rewrite modifyOtherKeys to CSI-u.
+		{"kitty shift-enter", "\x1b[27;2;13~", 1, 0, "\x1b[13;2u"},
+		{"kitty ctrl-enter", "\x1b[27;5;13~", 1, 0, "\x1b[13;5u"},
+		{"kitty ctrl-shift-enter", "\x1b[27;6;13~", 1, 0, "\x1b[13;6u"},
+		{"kitty alt-shift-enter", "\x1b[27;4;13~", 1, 0, "\x1b[13;4u"},
+		{"kitty alt-ctrl-enter", "\x1b[27;7;13~", 1, 0, "\x1b[13;7u"},
+		{"kitty ctrl-shift-a", "\x1b[27;6;97~", 1, 0, "\x1b[97;6u"},
+		{"kitty takes precedence over mok", "\x1b[27;5;13~", 1, 2, "\x1b[13;5u"},
+
+		// Mixed stream and non-modifyOtherKeys CSI sequences.
+		{"mixed batch kitty", "hi\x1b[27;2;13~there\x1b[1;5A", 1, 0, "hi\x1b[13;2uthere\x1b[1;5A"},
+		{"plain enter untouched", "\r", 1, 0, "\r"},
+		{"malformed untouched", "\x1b[27;x;13~", 1, 0, "\x1b[27;x;13~"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := string(termkeys.TranslateExtendedKeys([]byte(tc.in), tc.kitty, tc.mok))
+			if got != tc.want {
+				t.Fatalf("TranslateExtendedKeys(%q, kitty=%d, mok=%d) = %q, want %q", tc.in, tc.kitty, tc.mok, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestKeyEventForwardingAndInterception(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	var vtReply bytes.Buffer
+	p := s.sess.activePane()
+	p.vt = vt10x.New(vt10x.WithSize(40, 23), vt10x.WithWriter(&vtReply))
+
+	f, err := os.CreateTemp(t.TempDir(), "pane-keyevent")
+	if err != nil {
+		t.Fatalf("temp pane input: %v", err)
+	}
+	defer f.Close()
+	p.ptmx = f
+
+	readAndTruncate := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatalf("read pane input: %v", err)
+		}
+		if err := f.Truncate(0); err != nil {
+			t.Fatalf("truncate pane input: %v", err)
+		}
+		if _, err := f.Seek(0, 0); err != nil {
+			t.Fatalf("seek pane input: %v", err)
+		}
+		return string(raw)
+	}
+	send := func(ev protocol.KeyEvent) {
+		s.handleClientMessage(clientMsg{cli: c, msg: ev})
+	}
+
+	// 1. Legacy shell: Shift+Enter/Ctrl+Enter collapse to CR, Ctrl+Space/Ctrl+]/Ctrl+/ pass through.
+	send(protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModShift})
+	send(protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: ' ', Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: ']', Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: '/', Mods: protocol.ModCtrl})
+	if got, want := readAndTruncate(), "\r\r\x00\x1d\x1f"; got != want {
+		t.Fatalf("legacy KeyEvent bytes = %q, want %q", got, want)
+	}
+
+	// 2. Kitty mode: probe + enable flag 1, verify direct CSI-u encoding including prefix+Ctrl+A.
+	if _, err := p.vt.Write([]byte("\x1b[?u\x1b[c\x1b[>1u")); err != nil {
+		t.Fatalf("enable Kitty: %v", err)
+	}
+	if got, want := vtReply.String(), "\x1b[?0u\x1b[?1;2c"; got != want {
+		t.Fatalf("Kitty probe reply = %q, want %q", got, want)
+	}
+	send(protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModShift})
+	send(protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyTab, Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: ' ', Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'i', Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyEscape})
+	// Ctrl+Shift+A must NOT arm the Ctrl+A prefix.
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl | protocol.ModShift})
+	// Ctrl+A twice sends Ctrl+A in the pane's active Kitty encoding.
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl})
+	wantKitty := "\x1b[13;2u\x1b[13;5u\x1b[9;5u\x1b[32;5u\x1b[105;5u\x1b[27u\x1b[97;6u\x1b[97;5u"
+	if got := readAndTruncate(); got != wantKitty {
+		t.Fatalf("Kitty KeyEvent bytes = %q, want %q", got, wantKitty)
+	}
+
+	// 3. xterm modifyOtherKeys=2 + DECCKM app-cursor.
+	if _, err := p.vt.Write([]byte("\x1b[<u\x1b[>4;2m\x1b[?1h")); err != nil {
+		t.Fatalf("enable modifyOtherKeys+DECCKM: %v", err)
+	}
+	send(protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModShift})
+	send(protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: ' ', Mods: protocol.ModShift})
+	send(protocol.KeyEvent{Key: protocol.KeyHome})
+	send(protocol.KeyEvent{Key: protocol.KeyUp, Mods: protocol.ModCtrl})
+	wantMOK := "\x1b[27;2;13~\x1b[27;5;13~\x1b[27;2;32~\x1bOH\x1b[1;5A"
+	if got := readAndTruncate(); got != wantMOK {
+		t.Fatalf("modifyOtherKeys+DECCKM KeyEvent bytes = %q, want %q", got, wantMOK)
+	}
+
+	// 4. Repeatable prefix + Ctrl+Right resizes pane via KeyEvent without leaking bytes.
+	s.broadcast()
+	startX := repeatWindowFrameSplitterX(t, c)
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRight, Mods: protocol.ModCtrl})
+	send(protocol.KeyEvent{Key: protocol.KeyRight, Mods: protocol.ModCtrl})
+	if got := repeatWindowFrameSplitterX(t, c); got != startX+4 {
+		t.Fatalf("KeyEvent repeatable resize = X:%d, want X:%d", got, startX+4)
+	}
+	if got := readAndTruncate(); got != "" {
+		t.Fatalf("prefix/repeat leaked bytes to pane: %q", got)
+	}
+
+	// 5. Mouse selection intercepts configured copy key via KeyEvent and clears selection.
+	writePaneText(t, s, 1, "copy me")
+	if !s.sess.opts().setByID(settingCopyKey, 2) { // Ctrl-Shift-C
+		t.Fatal("failed to select Ctrl-Shift-C copy key")
+	}
+	startMouseSelection(t, s, c, 0, 0)
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: 6, Y: 0}})
+	send(protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'c', Mods: protocol.ModCtrl | protocol.ModShift})
+	if c.selection != nil {
+		t.Fatal("KeyEvent copy key did not clear mouse selection")
+	}
+	if clip, ok := queuedClipboard(c); !ok || clip.Text != "copy me" {
+		t.Fatalf("clipboard = %#v, want %q", clip, "copy me")
+	}
+	if got := readAndTruncate(); got != "" {
+		t.Fatalf("copy key leaked bytes to pane: %q", got)
+	}
+}
+
+func TestModifiedEnterForwardingRespectsKeyboardProtocol(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	var vtReply bytes.Buffer
+	p := s.sess.activePane()
+	p.vt = vt10x.New(vt10x.WithSize(40, 23), vt10x.WithWriter(&vtReply))
+
+	f, err := os.CreateTemp(t.TempDir(), "pane-extkeys")
+	if err != nil {
+		t.Fatalf("temp pane input: %v", err)
+	}
+	defer f.Close()
+	p.ptmx = f
+
+	readAndTruncate := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(f.Name())
+		if err != nil {
+			t.Fatalf("read pane input: %v", err)
+		}
+		if err := f.Truncate(0); err != nil {
+			t.Fatalf("truncate pane input: %v", err)
+		}
+		if _, err := f.Seek(0, 0); err != nil {
+			t.Fatalf("seek pane input: %v", err)
+		}
+		return string(raw)
+	}
+
+	// 1. Legacy shell (neither protocol enabled): Shift+Enter and Ctrl+Enter become CR.
+	s.handleInput(c, []byte("\x1b[27;2;13~"))
+	s.handleInput(c, []byte("\x1b[27;5;13~"))
+	if got, want := readAndTruncate(), "\r\r"; got != want {
+		t.Fatalf("legacy modified Enter = %q, want %q", got, want)
+	}
+
+	// 2. App probes Kitty support with CSI ? u + CSI c, gets both replies, then pushes flag 1.
+	if _, err := p.vt.Write([]byte("\x1b[?u\x1b[c\x1b[>1u")); err != nil {
+		t.Fatalf("enable Kitty: %v", err)
+	}
+	if got, want := vtReply.String(), "\x1b[?0u\x1b[?1;2c"; got != want {
+		t.Fatalf("Kitty probe reply = %q, want %q", got, want)
+	}
+	s.handleInput(c, []byte("\x1b[27;2;13~"))
+	s.handleInput(c, []byte("\x1b[27;5;13~"))
+	if got, want := readAndTruncate(), "\x1b[13;2u\x1b[13;5u"; got != want {
+		t.Fatalf("Kitty modified Enter = %q, want %q", got, want)
+	}
+
+	// 3. App pops Kitty and enables xterm modifyOtherKeys=2.
+	if _, err := p.vt.Write([]byte("\x1b[<u\x1b[>4;2m")); err != nil {
+		t.Fatalf("enable modifyOtherKeys: %v", err)
+	}
+	s.handleInput(c, []byte("\x1b[27;2;13~"))
+	s.handleInput(c, []byte("\x1b[27;5;13~"))
+	if got, want := readAndTruncate(), "\x1b[27;2;13~\x1b[27;5;13~"; got != want {
+		t.Fatalf("modifyOtherKeys modified Enter = %q, want %q", got, want)
+	}
+
+	// 4. App disables modifyOtherKeys -> back to legacy CR.
+	if _, err := p.vt.Write([]byte("\x1b[>4;0m")); err != nil {
+		t.Fatalf("disable modifyOtherKeys: %v", err)
+	}
+	s.handleInput(c, []byte("\x1b[27;2;13~"))
+	if got, want := readAndTruncate(), "\r"; got != want {
+		t.Fatalf("post-disable Shift+Enter = %q, want %q", got, want)
 	}
 }
 

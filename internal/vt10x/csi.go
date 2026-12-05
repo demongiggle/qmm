@@ -9,10 +9,12 @@ import (
 // CSI (Control Sequence Introducer)
 // ESC+[
 type csiEscape struct {
-	buf  []byte
-	args []int
-	mode byte
-	priv bool
+	buf    []byte
+	args   []int
+	mode   byte
+	priv   bool
+	prefix byte
+	interm byte
 }
 
 func (c *csiEscape) reset() {
@@ -20,6 +22,8 @@ func (c *csiEscape) reset() {
 	c.args = c.args[:0]
 	c.mode = 0
 	c.priv = false
+	c.prefix = 0
+	c.interm = 0
 }
 
 func (c *csiEscape) put(b byte) bool {
@@ -33,18 +37,33 @@ func (c *csiEscape) put(b byte) bool {
 
 func (c *csiEscape) parse() {
 	c.mode = c.buf[len(c.buf)-1]
+	c.args = c.args[:0]
+	c.priv = false
+	c.prefix = 0
+	c.interm = 0
 	if len(c.buf) == 1 {
 		return
 	}
-	s := string(c.buf)
-	c.args = c.args[:0]
-	if s[0] == '?' {
-		c.priv = true
+	s := string(c.buf[:len(c.buf)-1])
+	switch s[0] {
+	case '?', '>', '<', '=':
+		c.prefix = s[0]
+		c.priv = s[0] == '?'
 		s = s[1:]
 	}
-	s = s[:len(s)-1]
+	for len(s) > 0 && s[len(s)-1] >= 0x20 && s[len(s)-1] <= 0x2f {
+		c.interm = s[len(s)-1]
+		s = s[:len(s)-1]
+	}
+	if s == "" {
+		return
+	}
 	ss := strings.Split(s, ";")
 	for _, p := range ss {
+		if p == "" {
+			c.args = append(c.args, 0)
+			continue
+		}
 		i, err := strconv.Atoi(p)
 		if err != nil {
 			//t.logf("invalid CSI arg '%s'\n", p)
@@ -78,8 +97,18 @@ func (t *State) handleCSI() {
 	case 'B', 'e': // CUD, VPR - cursor <n> down
 		t.moveTo(t.cur.X, t.cur.Y+c.maxarg(0, 1))
 	case 'c': // DA - device attributes
+		if c.interm != 0 {
+			goto unknown
+		}
 		if c.arg(0, 0) == 0 {
-			// TODO: write vt102 id
+			switch c.prefix {
+			case 0: // Primary DA (VT100 with AVO)
+				t.w.Write([]byte("\033[?1;2c"))
+			case '>': // Secondary DA (xterm-compatible version)
+				t.w.Write([]byte("\033[>0;276;0c"))
+			default:
+				goto unknown
+			}
 		}
 	case 'C', 'a': // CUF, HPR - cursor <n> forward
 		t.moveTo(t.cur.X+c.maxarg(0, 1), t.cur.Y)
@@ -151,6 +180,9 @@ func (t *State) handleCSI() {
 	case 'L': // IL - insert <n> blank lines
 		t.insertBlankLines(c.arg(0, 1))
 	case 'l': // RM - reset mode
+		if c.interm != 0 || (c.prefix != 0 && c.prefix != '?') {
+			goto unknown
+		}
 		t.setMode(c.priv, false, c.args)
 	case 'M': // DL - delete <n> lines
 		t.deleteLines(c.arg(0, 1))
@@ -166,10 +198,30 @@ func (t *State) handleCSI() {
 	case 'd': // VPA - move to <row>
 		t.moveAbsTo(t.cur.X, c.arg(0, 1)-1)
 	case 'h': // SM - set terminal mode
+		if c.interm != 0 || (c.prefix != 0 && c.prefix != '?') {
+			goto unknown
+		}
 		t.setMode(c.priv, true, c.args)
-	case 'm': // SGR - terminal attribute (color)
-		t.setAttr(c.args)
+	case 'm': // SGR / XTMODKEYS / XTQMODKEYS
+		if c.interm != 0 {
+			goto unknown
+		}
+		switch c.prefix {
+		case 0:
+			t.setAttr(c.args)
+		case '>':
+			t.setModifyOtherKeys(c.args)
+		case '?':
+			if len(c.args) == 1 && c.args[0] == 4 {
+				fmt.Fprintf(t.w, "\033[>4;%dm", t.modifyOtherKeys)
+			}
+		default:
+			goto unknown
+		}
 	case 'n':
+		if c.interm != 0 || c.prefix != 0 {
+			goto unknown
+		}
 		switch c.arg(0, 0) {
 		case 5: // DSR - device status report
 			t.w.Write([]byte("\033[0n"))
@@ -184,9 +236,28 @@ func (t *State) handleCSI() {
 			t.moveAbsTo(0, 0)
 		}
 	case 's': // DECSC - save cursor position (ANSI.SYS)
+		if c.interm != 0 || c.prefix != 0 {
+			goto unknown
+		}
 		t.saveCursor()
-	case 'u': // DECRC - restore cursor position (ANSI.SYS)
-		t.restoreCursor()
+	case 'u': // DECRC (ANSI.SYS) / Kitty keyboard protocol
+		if c.interm != 0 {
+			goto unknown
+		}
+		switch c.prefix {
+		case 0:
+			t.restoreCursor()
+		case '?':
+			fmt.Fprintf(t.w, "\033[?%du", t.KittyKeyboardFlags())
+		case '>':
+			t.pushKittyKeyboardFlags(c.arg(0, 0))
+		case '<':
+			t.popKittyKeyboardFlags(c.arg(0, 1))
+		case '=':
+			t.setKittyKeyboardFlags(c.arg(0, 0), c.arg(1, 1))
+		default:
+			goto unknown
+		}
 	}
 	return
 unknown: // TODO: get rid of this goto

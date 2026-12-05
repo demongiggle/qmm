@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/gdamore/tcell/v2"
+
+	"github.com/demongiggle/qmm/internal/protocol"
 )
 
 func key(r rune, k tcell.Key, mods tcell.ModMask) *tcell.EventKey {
@@ -34,6 +36,12 @@ func TestEncodeKey(t *testing.T) {
 		{"alt-ctrl-a", key('a', tcell.KeyRune, tcell.ModAlt|tcell.ModCtrl), []byte{0x1b, 0x01}},
 		{"enter", key(0, tcell.KeyEnter, tcell.ModNone), []byte("\r")},
 		{"alt-enter", key(0, tcell.KeyEnter, tcell.ModAlt), []byte{0x1b, '\r'}},
+		{"shift-enter", key(0, tcell.KeyEnter, tcell.ModShift), []byte("\x1b[27;2;13~")},
+		{"alt-shift-enter", key(0, tcell.KeyEnter, tcell.ModAlt|tcell.ModShift), []byte("\x1b[27;4;13~")},
+		{"ctrl-enter", key(0, tcell.KeyEnter, tcell.ModCtrl), []byte("\x1b[27;5;13~")},
+		{"ctrl-shift-enter", key(0, tcell.KeyEnter, tcell.ModCtrl|tcell.ModShift), []byte("\x1b[27;6;13~")},
+		{"alt-ctrl-enter", key(0, tcell.KeyEnter, tcell.ModAlt|tcell.ModCtrl), []byte("\x1b[27;7;13~")},
+		{"alt-ctrl-shift-enter", key(0, tcell.KeyEnter, tcell.ModAlt|tcell.ModCtrl|tcell.ModShift), []byte("\x1b[27;8;13~")},
 		{"tab", key(0, tcell.KeyTab, tcell.ModNone), []byte("\t")},
 		{"escape", key(0, tcell.KeyEscape, tcell.ModNone), []byte{0x1b}},
 		{"alt-escape stays single esc", key(0, tcell.KeyEscape, tcell.ModAlt), []byte{0x1b}},
@@ -72,12 +80,57 @@ func TestEncodeKey(t *testing.T) {
 		{"f5", key(0, tcell.KeyF5, tcell.ModNone), []byte("\x1b[15~")},
 		{"f12", key(0, tcell.KeyF12, tcell.ModNone), []byte("\x1b[24~")},
 		{"ctrl-f5", key(0, tcell.KeyF5, tcell.ModCtrl), []byte("\x1b[15;5~")},
+		{"ctrl-space", key(0, tcell.KeyCtrlSpace, tcell.ModCtrl), []byte{0x00}},
+		{"ctrl-leftsq", key(0, tcell.KeyCtrlLeftSq, tcell.ModCtrl), []byte{0x1b}},
+		{"ctrl-backslash", key(0, tcell.KeyCtrlBackslash, tcell.ModCtrl), []byte{0x1c}},
+		{"ctrl-rightsq", key(0, tcell.KeyCtrlRightSq, tcell.ModCtrl), []byte{0x1d}},
+		{"ctrl-carat", key(0, tcell.KeyCtrlCarat, tcell.ModCtrl), []byte{0x1e}},
+		{"ctrl-underscore", key(0, tcell.KeyCtrlUnderscore, tcell.ModCtrl), []byte{0x1f}},
+		{"ctrl-slash", key('/', tcell.KeyRune, tcell.ModCtrl), []byte{0x1f}},
+		{"ctrl-tab", key(0, tcell.KeyTab, tcell.ModCtrl), []byte("\x1b[27;5;9~")},
+		{"ctrl-shift-tab", key(0, tcell.KeyBacktab, tcell.ModCtrl), []byte("\x1b[27;6;9~")},
+		{"shift-backspace", key(0, tcell.KeyBackspace, tcell.ModShift), []byte("\x1b[27;2;127~")},
+		{"f13", key(0, tcell.KeyF13, tcell.ModNone), []byte("\x1b[25~")},
+		{"f20", key(0, tcell.KeyF20, tcell.ModNone), []byte("\x1b[34~")},
+		{"f24", key(0, tcell.KeyF24, tcell.ModNone), []byte("\x1b[57387u")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := encodeKey(tc.k)
 			if !bytes.Equal(got, tc.want) {
 				t.Fatalf("encodeKey = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestKeyEventFromTcell(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   *tcell.EventKey
+		want protocol.KeyEvent
+	}{
+		{"shift-enter", key(0, tcell.KeyEnter, tcell.ModShift), protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModShift}},
+		{"ctrl-enter", key(0, tcell.KeyEnter, tcell.ModCtrl), protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModCtrl}},
+		{"ctrl-shift-tab via backtab", key(0, tcell.KeyBacktab, tcell.ModCtrl), protocol.KeyEvent{Key: protocol.KeyTab, Mods: protocol.ModCtrl | protocol.ModShift}},
+		{"ctrl-shift-space preserved", key(' ', tcell.KeyRune, tcell.ModCtrl|tcell.ModShift), protocol.KeyEvent{Key: protocol.KeyRune, Rune: ' ', Mods: protocol.ModCtrl | protocol.ModShift}},
+		{"shifted printable drops lone shift", key('|', tcell.KeyRune, tcell.ModShift), protocol.KeyEvent{Key: protocol.KeyRune, Rune: '|'}},
+		{"ctrl-shift-c from KeyCtrlC", key(0, tcell.KeyCtrlC, tcell.ModCtrl|tcell.ModShift), protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'c', Mods: protocol.ModCtrl | protocol.ModShift}},
+		{"ctrl-shift-c from KeyRune", key('C', tcell.KeyRune, tcell.ModCtrl|tcell.ModShift), protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'c', Mods: protocol.ModCtrl | protocol.ModShift}},
+		{"alt-shift-a normalized", key('A', tcell.KeyRune, tcell.ModAlt), protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModAlt | protocol.ModShift}},
+		{"ctrl-space", key(0, tcell.KeyCtrlSpace, tcell.ModCtrl), protocol.KeyEvent{Key: protocol.KeyRune, Rune: ' ', Mods: protocol.ModCtrl}},
+		{"ctrl-rightsq", key(0, tcell.KeyCtrlRightSq, tcell.ModCtrl), protocol.KeyEvent{Key: protocol.KeyRune, Rune: ']', Mods: protocol.ModCtrl}},
+		{"super-enter", key(0, tcell.KeyEnter, tcell.ModMeta), protocol.KeyEvent{Key: protocol.KeyEnter, Mods: protocol.ModMeta}},
+		{"f13", key(0, tcell.KeyF13, tcell.ModCtrl), protocol.KeyEvent{Key: protocol.KeyF13, Mods: protocol.ModCtrl}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := keyEventFromTcell(tc.ev)
+			if !ok {
+				t.Fatal("keyEventFromTcell returned ok=false")
+			}
+			if got != tc.want {
+				t.Fatalf("keyEventFromTcell = %+v, want %+v", got, tc.want)
 			}
 		})
 	}

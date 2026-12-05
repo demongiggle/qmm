@@ -53,6 +53,12 @@ type View interface {
 	// Mode returns the current terminal mode.//
 	Mode() ModeFlag
 
+	// KittyKeyboardFlags returns the active screen's Kitty keyboard protocol flags.
+	KittyKeyboardFlags() int
+
+	// ModifyOtherKeys returns the active xterm modifyOtherKeys level (0, 1, or 2).
+	ModifyOtherKeys() int
+
 	// Title represents the title of the console window.
 	Title() string
 

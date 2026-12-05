@@ -86,26 +86,29 @@ type parseState func(c rune)
 type State struct {
 	DebugLogger *log.Logger
 
-	history       Scrollback
-	w             io.Writer
-	mu            sync.Mutex
-	changed       ChangeFlag
-	cols, rows    int
-	lines         []line
-	altLines      []line
-	dirty         []bool // line dirtiness
-	anydirty      bool
-	cur, curSaved Cursor
-	top, bottom   int // scroll limits
-	mode          ModeFlag
-	state         parseState
-	str           strEscape
-	csi           csiEscape
-	numlock       bool
-	tabs          []bool
-	title         string
-	colorOverride map[Color]Color
-	colorQuery    func(Color) (int32, bool)
+	history         Scrollback
+	w               io.Writer
+	mu              sync.Mutex
+	changed         ChangeFlag
+	cols, rows      int
+	lines           []line
+	altLines        []line
+	dirty           []bool // line dirtiness
+	anydirty        bool
+	cur, curSaved   Cursor
+	top, bottom     int // scroll limits
+	mode            ModeFlag
+	state           parseState
+	str             strEscape
+	csi             csiEscape
+	numlock         bool
+	tabs            []bool
+	title           string
+	colorOverride   map[Color]Color
+	colorQuery      func(Color) (int32, bool)
+	kittyStack      []int
+	altKittyStack   []int
+	modifyOtherKeys int
 }
 
 func newState(info TerminalInfo) *State {
@@ -180,6 +183,103 @@ func (t *State) CursorVisible() bool {
 // Mode returns the current terminal mode.
 func (t *State) Mode() ModeFlag {
 	return t.mode
+}
+
+const (
+	maxKittyKeyboardStack = 64
+	kittyKeyboardFlagMask = 0x1f
+)
+
+func (t *State) activeKittyStack() *[]int {
+	if t.mode&ModeAltScreen != 0 {
+		return &t.altKittyStack
+	}
+	return &t.kittyStack
+}
+
+// KittyKeyboardFlags returns the active screen's Kitty keyboard protocol flags.
+func (t *State) KittyKeyboardFlags() int {
+	stack := *t.activeKittyStack()
+	if len(stack) == 0 {
+		return 0
+	}
+	return stack[len(stack)-1]
+}
+
+// ModifyOtherKeys returns the active xterm modifyOtherKeys level (0, 1, or 2).
+func (t *State) ModifyOtherKeys() int {
+	return t.modifyOtherKeys
+}
+
+func (t *State) pushKittyKeyboardFlags(flags int) {
+	if flags < 0 {
+		flags = 0
+	}
+	flags &= kittyKeyboardFlagMask
+	stack := t.activeKittyStack()
+	if len(*stack) >= maxKittyKeyboardStack {
+		copy(*stack, (*stack)[1:])
+		(*stack)[len(*stack)-1] = flags
+		return
+	}
+	*stack = append(*stack, flags)
+}
+
+func (t *State) popKittyKeyboardFlags(n int) {
+	if n <= 0 {
+		return
+	}
+	stack := t.activeKittyStack()
+	if n >= len(*stack) {
+		*stack = (*stack)[:0]
+		return
+	}
+	*stack = (*stack)[:len(*stack)-n]
+}
+
+func (t *State) setKittyKeyboardFlags(flags, mode int) {
+	if flags < 0 {
+		flags = 0
+	}
+	flags &= kittyKeyboardFlagMask
+	stack := t.activeKittyStack()
+	switch mode {
+	case 1:
+		if len(*stack) == 0 {
+			*stack = append(*stack, flags)
+		} else {
+			(*stack)[len(*stack)-1] = flags
+		}
+	case 2:
+		if len(*stack) == 0 {
+			*stack = append(*stack, flags)
+		} else {
+			(*stack)[len(*stack)-1] |= flags
+		}
+	case 3:
+		if len(*stack) == 0 {
+			*stack = append(*stack, 0)
+		} else {
+			(*stack)[len(*stack)-1] &^= flags
+		}
+	}
+}
+
+func (t *State) setModifyOtherKeys(args []int) {
+	if len(args) == 0 {
+		t.modifyOtherKeys = 0
+		return
+	}
+	if args[0] != 4 {
+		return
+	}
+	if len(args) < 2 {
+		t.modifyOtherKeys = 0
+		return
+	}
+	if args[1] >= 0 && args[1] <= 2 {
+		t.modifyOtherKeys = args[1]
+	}
 }
 
 // Title returns the current title set via the tty.
@@ -300,6 +400,9 @@ func (t *State) reset() {
 	t.top = 0
 	t.bottom = t.rows - 1
 	t.mode = ModeWrap
+	t.kittyStack = nil
+	t.altKittyStack = nil
+	t.modifyOtherKeys = 0
 	t.clear(0, 0, t.rows-1, t.cols-1)
 	t.moveTo(0, 0)
 }
@@ -569,6 +672,9 @@ func (t *State) setMode(priv bool, set bool, args []int) {
 				alt := t.mode&ModeAltScreen != 0
 				if alt {
 					t.clear(0, 0, t.cols-1, t.rows-1)
+				}
+				if set && !alt {
+					t.altKittyStack = nil
 				}
 				if !set || !alt {
 					t.swapScreen()

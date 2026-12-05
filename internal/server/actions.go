@@ -7,6 +7,7 @@ import (
 
 	"github.com/demongiggle/qmm/internal/layout"
 	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/termkeys"
 	"github.com/demongiggle/qmm/internal/vt10x"
 )
 
@@ -19,6 +20,8 @@ const (
 	repeatTimeout = 500 * time.Millisecond
 	prefixByte    = 0x01
 )
+
+var prefixKeyEvent = protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl}
 
 // handleClientMessage dispatches one client message. It returns true when the
 // server should shut down (confirmed prefix+&, qmm kill-server, or a
@@ -33,6 +36,8 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 	switch msg := in.msg.(type) {
 	case protocol.Input:
 		s.handleInput(c, msg.Data)
+	case protocol.KeyEvent:
+		s.handleKeyEvent(c, msg)
 	case protocol.Resize:
 		cols, rows := msg.Cols, msg.Rows
 		if cols < 1 {
@@ -390,61 +395,95 @@ func (s *Server) writeRaw(c *clientConn, data []byte) {
 	_, _ = p.ptmx.Write(data)
 }
 
-// paneAppCursor reports whether the active pane's application wants cursor
-// keys (arrows, Home, End) in SS3 application form (ESC O X) instead of the
-// normal CSI form (ESC [ X). Full-screen programs and line editors like zsh
-// enable DECCKM (via smkx, ESC[?1h) and then expect khome/kend/kcuu1 etc.
-// from terminfo (ESC O H/F/A...). qmm's client always sends the normal CSI
-// form, so translate here based on the pane's tracked VT mode. Modified
-// keys (ESC[1;5A etc.) stay in CSI form in both modes, matching terminfo.
-func (s *Server) paneAppCursor() bool {
+// paneTerminalMode returns the active pane's tracked VT input modes under a
+// single VT lock.
+func (s *Server) paneTerminalMode() termkeys.Mode {
 	if s.sess == nil {
-		return false
+		return termkeys.Mode{}
 	}
 	p := s.sess.activePane()
 	if p == nil || p.vt == nil {
-		return false
+		return termkeys.Mode{}
 	}
 	p.vt.Lock()
-	mode := p.vt.Mode()
+	mode := termkeys.Mode{
+		AppCursor:       p.vt.Mode()&vt10x.ModeAppCursor != 0,
+		KittyFlags:      p.vt.KittyKeyboardFlags(),
+		ModifyOtherKeys: p.vt.ModifyOtherKeys(),
+	}
 	p.vt.Unlock()
-	return mode&vt10x.ModeAppCursor != 0
+	return mode
 }
 
-// translateAppCursor rewrites unmodified CSI cursor-key sequences to their
-// SS3 application-mode equivalents. Only the six plain three-byte sequences
-// are touched; parameterized (modified) sequences pass through unchanged.
-func translateAppCursor(data []byte, app bool) []byte {
-	if !app || len(data) == 0 {
-		return data
+// paneAppCursor reports whether the active pane's application wants cursor
+// keys (arrows, Home, End) in SS3 application form (ESC O X) instead of the
+// normal CSI form (ESC [ X).
+func (s *Server) paneAppCursor() bool {
+	return s.paneTerminalMode().AppCursor
+}
+
+// handlePaneKeyEvent processes one structured KeyEvent after client-local
+// overlays and mouse-selection copy handling. Only qmm's own prefix, repeat,
+// and numeric window-jump bindings are intercepted; every other key is encoded
+// directly for the active pane's negotiated terminal mode.
+func (s *Server) handlePaneKeyEvent(c *clientConn, ev protocol.KeyEvent) {
+	if c.windowGotoOpen && s.windowGotoExpired(c) {
+		s.commitWindowGoto(c)
 	}
-	// Fast path: no ESC, nothing to translate.
-	hasEsc := false
-	for _, b := range data {
-		if b == 0x1b {
-			hasEsc = true
-			break
+	if c.repeatExpired() {
+		c.clearRepeat()
+	}
+	if c.windowGotoOpen {
+		if s.consumeWindowGotoInput(c, termkeys.EncodeWire(ev)) {
+			return
 		}
 	}
-	if !hasEsc {
-		return data
-	}
-	out := make([]byte, 0, len(data))
-	for i := 0; i < len(data); i++ {
-		if i+2 < len(data) && data[i] == 0x1b && data[i+1] == '[' {
-			switch data[i+2] {
-			case 'A', 'B', 'C', 'D', 'H', 'F':
-				out = append(out, 0x1b, 'O', data[i+2])
-				i += 2
-				continue
+	if c.prefixArmed {
+		if time.Since(c.prefixAt) > prefixTimeout {
+			c.prefixArmed = false
+			c.prefixBuf = nil
+		} else {
+			c.prefixArmed = false
+			c.prefixBuf = nil
+			if ev == prefixKeyEvent {
+				c.clearRepeat()
+				if out := termkeys.Encode(ev, s.paneTerminalMode()); len(out) > 0 {
+					s.writeRaw(c, out)
+				}
+				return
 			}
+			seq := string(termkeys.EncodeWire(ev))
+			if seq != "" && isExactBinding(seq) {
+				fireBinding(s, c, seq)
+			} else {
+				c.clearRepeat()
+				c.enqueue(protocol.Notice{Text: "qmm: unbound prefix key"})
+			}
+			return
 		}
-		out = append(out, data[i])
 	}
-	return out
+	if c.repeatArmed {
+		seq := string(termkeys.EncodeWire(ev))
+		if seq != "" && repeatableBindingAt([]byte(seq)) == seq {
+			fireBinding(s, c, seq)
+			return
+		}
+		c.clearRepeat()
+	}
+	if ev == prefixKeyEvent {
+		c.clearRepeat()
+		c.prefixArmed = true
+		c.prefixAt = time.Now()
+		c.prefixBuf = c.prefixBuf[:0]
+		return
+	}
+	if out := termkeys.Encode(ev, s.paneTerminalMode()); len(out) > 0 {
+		s.writeRaw(c, out)
+	}
 }
 
-// handlePaneInput processes the byte stream after client-local overlays.
+// handlePaneInput processes a legacy Input byte stream after client-local
+// overlays.
 func (s *Server) handlePaneInput(c *clientConn, data []byte) {
 	// A pending numeric window jump owns the next digits; a stale one commits
 	// before ordinary input resumes.
@@ -459,7 +498,7 @@ func (s *Server) handlePaneInput(c *clientConn, data []byte) {
 		if pending.Len() == 0 {
 			return
 		}
-		s.writeRaw(c, translateAppCursor(pending.Bytes(), s.paneAppCursor()))
+		s.writeRaw(c, termkeys.TranslateLegacyInput(pending.Bytes(), s.paneTerminalMode()))
 		pending.Reset()
 	}
 	for i := 0; i < len(data); i++ {

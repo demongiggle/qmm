@@ -1,169 +1,173 @@
 package client
 
 import (
-	"fmt"
-	"strconv"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
+
+	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/termkeys"
 )
 
-// encodeKey converts a tcell key event into the byte sequence to send to the
-// pane (xterm-style). Shift/Ctrl/Alt map onto the CSI modifier parameter
-// where the sequence family supports it (2=shift, 3=alt, 4=shift+alt, 5=ctrl,
-// 6=ctrl+shift, 7=alt+ctrl, 8=shift+alt+ctrl); otherwise Alt prefixes ESC.
+// encodeKey converts a tcell key event into the legacy xterm wire byte
+// sequence used when connected to a server without CapKeyEvent.
 func encodeKey(ev *tcell.EventKey) []byte {
-	mods := ev.Modifiers()
-	shift := mods&tcell.ModShift != 0
-	ctrl := mods&tcell.ModCtrl != 0
-	alt := mods&tcell.ModAlt != 0
+	ke, ok := keyEventFromTcell(ev)
+	if !ok {
+		return nil
+	}
+	return termkeys.EncodeWire(ke)
+}
+
+// keyEventFromTcell normalizes a tcell key event into a canonical,
+// tcell-independent protocol.KeyEvent so the server can match bindings and
+// encode keys for each pane's negotiated terminal protocol in one place.
+func keyEventFromTcell(ev *tcell.EventKey) (protocol.KeyEvent, bool) {
+	if ev == nil {
+		return protocol.KeyEvent{}, false
+	}
+	mods := keyModsFromTcell(ev.Modifiers())
 	key := ev.Key()
 
 	switch key {
 	case tcell.KeyEnter:
-		return withAlt([]byte{'\r'}, alt)
+		return protocol.KeyEvent{Key: protocol.KeyEnter, Mods: mods}, true
 	case tcell.KeyTab:
-		if shift {
-			return withAlt([]byte("\x1b[Z"), alt) // backtab
-		}
-		return withAlt([]byte{'\t'}, alt)
+		return protocol.KeyEvent{Key: protocol.KeyTab, Mods: mods}, true
 	case tcell.KeyBacktab:
-		return withAlt([]byte("\x1b[Z"), alt) // shift-tab
+		// tcell strips ModShift when folding Shift-Tab into KeyBacktab;
+		// restore it so Shift/Ctrl/Alt combinations on Tab stay uniform.
+		return protocol.KeyEvent{Key: protocol.KeyTab, Mods: mods | protocol.ModShift}, true
 	case tcell.KeyEscape:
-		return []byte{0x1b} // never double-wrapped
+		return protocol.KeyEvent{Key: protocol.KeyEscape, Mods: mods}, true
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		if ctrl {
-			return withAlt([]byte{0x08}, alt)
-		}
-		return withAlt([]byte{0x7f}, alt)
+		return protocol.KeyEvent{Key: protocol.KeyBackspace, Mods: mods}, true
 	case tcell.KeyUp:
-		return csiFinal('A', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyUp, Mods: mods}, true
 	case tcell.KeyDown:
-		return csiFinal('B', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyDown, Mods: mods}, true
 	case tcell.KeyRight:
-		return csiFinal('C', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyRight, Mods: mods}, true
 	case tcell.KeyLeft:
-		return csiFinal('D', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyLeft, Mods: mods}, true
 	case tcell.KeyHome:
-		return csiFinal('H', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyHome, Mods: mods}, true
 	case tcell.KeyEnd:
-		return csiFinal('F', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyEnd, Mods: mods}, true
 	case tcell.KeyPgUp:
-		return csiTilde(5, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyPgUp, Mods: mods}, true
 	case tcell.KeyPgDn:
-		return csiTilde(6, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyPgDn, Mods: mods}, true
 	case tcell.KeyInsert:
-		return csiTilde(2, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyInsert, Mods: mods}, true
 	case tcell.KeyDelete:
-		return csiTilde(3, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyDelete, Mods: mods}, true
 	case tcell.KeyF1:
-		return ss3('P', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF1, Mods: mods}, true
 	case tcell.KeyF2:
-		return ss3('Q', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF2, Mods: mods}, true
 	case tcell.KeyF3:
-		return ss3('R', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF3, Mods: mods}, true
 	case tcell.KeyF4:
-		return ss3('S', shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF4, Mods: mods}, true
 	case tcell.KeyF5:
-		return csiTilde(15, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF5, Mods: mods}, true
 	case tcell.KeyF6:
-		return csiTilde(17, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF6, Mods: mods}, true
 	case tcell.KeyF7:
-		return csiTilde(18, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF7, Mods: mods}, true
 	case tcell.KeyF8:
-		return csiTilde(19, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF8, Mods: mods}, true
 	case tcell.KeyF9:
-		return csiTilde(20, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF9, Mods: mods}, true
 	case tcell.KeyF10:
-		return csiTilde(21, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF10, Mods: mods}, true
 	case tcell.KeyF11:
-		return csiTilde(23, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF11, Mods: mods}, true
 	case tcell.KeyF12:
-		return csiTilde(24, shift, ctrl, alt)
+		return protocol.KeyEvent{Key: protocol.KeyF12, Mods: mods}, true
+	case tcell.KeyF13:
+		return protocol.KeyEvent{Key: protocol.KeyF13, Mods: mods}, true
+	case tcell.KeyF14:
+		return protocol.KeyEvent{Key: protocol.KeyF14, Mods: mods}, true
+	case tcell.KeyF15:
+		return protocol.KeyEvent{Key: protocol.KeyF15, Mods: mods}, true
+	case tcell.KeyF16:
+		return protocol.KeyEvent{Key: protocol.KeyF16, Mods: mods}, true
+	case tcell.KeyF17:
+		return protocol.KeyEvent{Key: protocol.KeyF17, Mods: mods}, true
+	case tcell.KeyF18:
+		return protocol.KeyEvent{Key: protocol.KeyF18, Mods: mods}, true
+	case tcell.KeyF19:
+		return protocol.KeyEvent{Key: protocol.KeyF19, Mods: mods}, true
+	case tcell.KeyF20:
+		return protocol.KeyEvent{Key: protocol.KeyF20, Mods: mods}, true
+	case tcell.KeyF21:
+		return protocol.KeyEvent{Key: protocol.KeyF21, Mods: mods}, true
+	case tcell.KeyF22:
+		return protocol.KeyEvent{Key: protocol.KeyF22, Mods: mods}, true
+	case tcell.KeyF23:
+		return protocol.KeyEvent{Key: protocol.KeyF23, Mods: mods}, true
+	case tcell.KeyF24:
+		return protocol.KeyEvent{Key: protocol.KeyF24, Mods: mods}, true
+	case tcell.KeyCtrlSpace:
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: ' ', Mods: mods | protocol.ModCtrl}, true
+	case tcell.KeyCtrlLeftSq:
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: '[', Mods: mods | protocol.ModCtrl}, true
+	case tcell.KeyCtrlBackslash:
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: '\\', Mods: mods | protocol.ModCtrl}, true
+	case tcell.KeyCtrlRightSq:
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: ']', Mods: mods | protocol.ModCtrl}, true
+	case tcell.KeyCtrlCarat:
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: '^', Mods: mods | protocol.ModCtrl}, true
+	case tcell.KeyCtrlUnderscore:
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: '_', Mods: mods | protocol.ModCtrl}, true
 	}
+
 	switch {
 	case key >= tcell.KeyCtrlA && key <= tcell.KeyCtrlZ:
-		if shift {
-			// Some terminals (win32-input-mode, Kitty CSI-u) deliver
-			// Ctrl-Shift-<letter> as a KeyCtrl* code with a Shift
-			// modifier instead of a KeyRune. Preserve the Shift by
-			// re-encoding in xterm's modifyOtherKeys format so the
-			// server can still match the configured copy key.
-			// Without this the Shift is silently dropped and
-			// Ctrl-Shift-C collapses to Ctrl-C (cancel).
-			letter := ev.Rune()
-			if letter == 0 {
-				letter = rune(byte(key-tcell.KeyCtrlA) + 'a')
-			}
-			if lower := unicode.ToLower(letter); (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') {
-				return []byte(fmt.Sprintf("\x1b[27;%d;%d~", modParam(shift, true, alt), lower))
-			}
+		letter := ev.Rune()
+		if letter == 0 {
+			letter = rune('a' + (key - tcell.KeyCtrlA))
 		}
-		return withAlt([]byte{byte(key-tcell.KeyCtrlA) + 1}, alt)
+		return protocol.KeyEvent{
+			Key:  protocol.KeyRune,
+			Rune: unicode.ToLower(letter),
+			Mods: mods | protocol.ModCtrl,
+		}, true
 	case key == tcell.KeyRune:
 		r := ev.Rune()
-		if ctrl && shift && ((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
-			// Keep Ctrl-Shift-<letter> distinguishable from Ctrl-<letter> by
-			// re-encoding it in xterm's modifyOtherKeys format. The server
-			// matches this sequence for the configurable copy key.
-			return []byte(fmt.Sprintf("\x1b[27;%d;%d~", modParam(shift, true, alt), unicode.ToLower(r)))
+		if r == 0 {
+			return protocol.KeyEvent{}, false
 		}
-		if ctrl && ((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
-			return withAlt([]byte{byte(unicode.ToLower(r)) - 'a' + 1}, alt)
+		if mods == protocol.ModShift && r > ' ' {
+			mods = 0
 		}
-		b := make([]byte, utf8.RuneLen(r))
-		utf8.EncodeRune(b, r)
-		return withAlt(b, alt)
+		if mods&^protocol.ModShift != 0 && r >= 'A' && r <= 'Z' {
+			r = unicode.ToLower(r)
+			mods |= protocol.ModShift
+		}
+		return protocol.KeyEvent{Key: protocol.KeyRune, Rune: r, Mods: mods}, true
 	}
-	return nil
+	return protocol.KeyEvent{}, false
 }
 
-// modParam returns the xterm modifier parameter: 1=none, 2=shift, 3=alt,
-// 4=shift+alt, 5=ctrl, 6=ctrl+shift, 7=alt+ctrl, 8=shift+alt+ctrl.
-func modParam(shift, ctrl, alt bool) int {
-	m := 1
-	if shift {
-		m += 1
+func keyModsFromTcell(mods tcell.ModMask) protocol.KeyMod {
+	var out protocol.KeyMod
+	if mods&tcell.ModShift != 0 {
+		out |= protocol.ModShift
 	}
-	if alt {
-		m += 2
+	if mods&tcell.ModAlt != 0 {
+		out |= protocol.ModAlt
 	}
-	if ctrl {
-		m += 4
+	if mods&tcell.ModCtrl != 0 {
+		out |= protocol.ModCtrl
 	}
-	return m
-}
-
-func csiFinal(final byte, shift, ctrl, alt bool) []byte {
-	m := modParam(shift, ctrl, alt)
-	if m == 1 {
-		return []byte{0x1b, '[', final}
+	if mods&tcell.ModMeta != 0 {
+		out |= protocol.ModMeta
 	}
-	return []byte("\x1b[1;" + strconv.Itoa(m) + string(final))
-}
-
-func csiTilde(n int, shift, ctrl, alt bool) []byte {
-	m := modParam(shift, ctrl, alt)
-	if m == 1 {
-		return []byte("\x1b[" + strconv.Itoa(n) + "~")
+	if mods&tcell.ModHyper != 0 {
+		out |= protocol.ModHyper
 	}
-	return []byte("\x1b[" + strconv.Itoa(n) + ";" + strconv.Itoa(m) + "~")
-}
-
-func ss3(letter byte, shift, ctrl, alt bool) []byte {
-	m := modParam(shift, ctrl, alt)
-	if m == 1 {
-		return []byte{0x1b, 'O', letter}
-	}
-	return []byte("\x1b[1;" + strconv.Itoa(m) + string(letter))
-}
-
-func withAlt(seq []byte, alt bool) []byte {
-	if !alt {
-		return seq
-	}
-	out := make([]byte, 0, len(seq)+1)
-	out = append(out, 0x1b)
-	return append(out, seq...)
+	return out
 }

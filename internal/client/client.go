@@ -11,6 +11,7 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/termkeys"
 )
 
 // debugLog, when QMM_DEBUG_LOG is set, appends a line per event/byte for
@@ -158,10 +159,15 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 				_ = c.codec.Send(protocol.Resize{Cols: c.cols, Rows: c.rows})
 			case *tcell.EventKey:
 				debugLog("key: key=%v rune=%q mods=%v", ev.Key(), ev.Rune(), ev.Modifiers())
-				if b := encodeKey(ev); len(b) > 0 {
+				if ke, ok := keyEventFromTcell(ev); ok {
 					c.cancelPaneMove()
-					debugLog("send Input: % x", b)
-					_ = c.codec.Send(protocol.Input{Data: b})
+					if c.codec.Capabilities()&protocol.CapKeyEvent != 0 {
+						debugLog("send KeyEvent: %+v", ke)
+						_ = c.codec.Send(ke)
+					} else if b := termkeys.EncodeWire(ke); len(b) > 0 {
+						debugLog("send Input: % x", b)
+						_ = c.codec.Send(protocol.Input{Data: b})
+					}
 				}
 			case *tcell.EventMouse:
 				debugLog("mouse: %v", ev)

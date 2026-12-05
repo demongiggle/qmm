@@ -1,6 +1,9 @@
 package server
 
-import "github.com/demongiggle/qmm/internal/protocol"
+import (
+	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/termkeys"
+)
 
 // cancelInterruptedGestures runs even for resize, detach and shutdown.
 func (s *Server) cancelInterruptedGestures(c *clientConn, msg any) {
@@ -35,6 +38,25 @@ func (s *Server) handleInput(c *clientConn, data []byte) {
 	if !s.routeOverlay(c, protocol.Input{Data: data}) {
 		s.handlePaneInput(c, data)
 	}
+}
+
+func (s *Server) handleKeyEvent(c *clientConn, ev protocol.KeyEvent) {
+	if c.selection != nil {
+		if s.sess != nil && ev == copyKeyEvent(s.sess.opts()) {
+			c.prefixArmed = false
+			c.prefixBuf = nil
+			c.clearRepeat()
+			s.copyMouseSelection(c)
+			return
+		}
+		s.clearSelection(c)
+	}
+	if overlay := c.frontOverlay(); overlay != nil && overlay.key != nil {
+		if s.routeOverlay(c, protocol.Input{Data: termkeys.EncodeWire(ev)}) {
+			return
+		}
+	}
+	s.handlePaneKeyEvent(c, ev)
 }
 
 func (s *Server) scrollHelpOverlay(c *clientConn, delta int) bool {
