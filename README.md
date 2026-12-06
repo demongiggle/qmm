@@ -26,7 +26,7 @@ one binary, an automatically managed TOML config file, categorized help on
 demand, and an interactive settings page when you want to tune the experience.
 It is an early, deliberately small implementation focused on the essentials.
 
-[Demo](#demo) · [Quick start](#quick-start) · [Why qmm](#why-qmm) ·
+[Demo](#demo) · [Quick start](#quick-start) · [Highlights](#highlights) ·
 [Keyboard and mouse](#keyboard-and-mouse) ·
 [Copy mode](#scrollback-and-vim-style-copy-mode) ·
 [Under the hood](#under-the-hood) · [Current scope](#current-scope)
@@ -48,21 +48,20 @@ float-zoom the small `cmatrix` pane with `Ctrl-a` `z`
 status bar), toggle back with `Ctrl-a` `z` again, open a new window with
 `Ctrl-a` `c`, then `Ctrl-a` `d` to detach.
 
-## Why qmm?
+## Highlights ✨
 
-| Benefit | What it means in your terminal |
-| :--- | :--- |
-| **A session that stays alive** | A detached server owns the PTYs and terminal state. `Ctrl-a` `d` disconnects; `qmm attach` brings every pane and window back. |
-| **Layouts that follow your work** | Split panes left/right or top/bottom into a binary tree, resize by dragging a divider or with repeatable Ctrl-arrow keys, and land directly in every newly created pane or window. |
-| **Layouts you can keep** | Save the active window's pane tree and each pane's running command as a named template; `Ctrl-a` `L` restores it into a new window or deletes it. |
-| **Windows with context built in** | A status bar highlights the active window with `*`, flags zoom with `Z`, and can name windows automatically after the foreground process. |
-| **Navigation without a detour** | `Ctrl-a` `o` cycles panes, `Ctrl-a` `q` overlays large pane numbers for instant jumps, and `Ctrl-a` `Ctrl+a` sends a literal Ctrl-a to the application. |
-| **Mouse-ready, keyboard-complete** | Click to focus, double-click to zoom, drag a status-bar tab to reorder windows, click a tab to switch windows, or drag a divider to resize. Every core action also has a keyboard path. |
-| **Focus without losing the big picture** | Floating zoom lifts the active pane above the split layout, centered with at least a 2% margin. Toggle it again and the original layout returns. |
-| **History you can search and copy** | Search the active pane's scrollback with `Ctrl-a` `[`, or drag to select text in the live pane. Copy with `Ctrl-Y` (configurable) to the host clipboard and qmm's paste history. Use `Ctrl-a` `]` for the latest copy or `Ctrl-a` `=` to choose an older one. |
-| **Terminal color that stays true** | Pane output preserves ANSI 16-color, 256-color, and 24-bit RGB styling, while active borders, window tabs, and help are color-coded for quick orientation. |
-| **Guidance, tuning, and a safety net** | Categorized help, a scrollable settings page, and an optional y/n confirmation before shutdown keep powerful actions discoverable and deliberate. |
-| **One view, multiple terminals** | Multiple clients can attach to the same session. Like tmux, the effective terminal size follows the smallest attached client. |
+* 📦 **One binary, zero setup** — install, run `qmm`, you're in. No plugins, no config archaeology, TOML auto-manages itself.
+* 🔌 **A session that stays alive** — detached server owns PTYs and terminal state. `Ctrl-a` `d` walks away, `qmm attach` brings every pane and window back.
+* 🖱️ **Mouse-ready, keyboard-complete** — click to focus, double-click to zoom, drag dividers live, drag tabs to reorder, right-drag panes across windows. Every core action also has a keyboard path.
+* 🔍 **Floating zoom** — `Ctrl-a` `z` lifts the active pane into a centered overlay with `Z` flag. Toggle back and the original layout returns.
+* 🗂️ **Windows with context** — status bar marks active with `*`, auto-names after the foreground process, `Ctrl-a` `c` / `n` / `p` / `0-9` to move fast.
+* 📐 **Layouts you can keep** — `Ctrl-a` `L` saves the window tree + commands as a named template and restores it into a new window.
+* ❄️ **Freeze it** — `Ctrl-a` `f` locks input but keeps output live. Perfect for demos, logs, pairing.
+* 📋 **Copy lots, paste any** — vim-style `Ctrl-a` `[` plus mouse drag. `Ctrl-Y` to host clipboard + 20-deep visual history (`Ctrl-a` `]` latest, `Ctrl-a` `=` pick any).
+* 🎨 **Terminal color that stays true** — 16 / 256 / 24-bit RGB preserved, 30+ themes recolor chrome + pane output, `Default (terminal)` to go classic.
+* ⚙️ **Guidance and tuning built in** — categorized `Ctrl-a` `?` help, scrollable `Ctrl-a` `s` settings, optional shutdown confirm.
+* 👥 **One view, multiple terminals** — attach twice, smallest wins like tmux, but help / copy / numbers stay per-client.
+* 🚀 **Always current** — `qmm update` fetches the latest GitHub release and atomically swaps the binary without losing a shell.
 
 ## Quick start
 
