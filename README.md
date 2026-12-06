@@ -40,7 +40,7 @@ with everything intact. One binary, auto-managed config, help on demand.
 * ❄️ **Freeze** — `Ctrl-a f` locks input, output keeps flowing.
 * 📋 **Copy lots, paste any** — `Ctrl-a [` vim mode + mouse drag, `Ctrl-Y` copy, `Ctrl-a ]` / `=` paste.
 * 🎨 **True color + themes** — 16/256/RGB, 30+ themes, `Default (terminal)` for classic.
-* ⚙️ **Help + settings in-app** — `Ctrl-a ?` cheatsheet, `Ctrl-a s` tunable page.
+* ⚙️ **Never memorize — `Ctrl-a ?`** — categorized in-app cheatsheet for every pane/window/layout/mouse key, plus `Ctrl-a s` tunable settings.
 * 👥 **Multi-client** — smallest wins, overlays stay per-client.
 * 🚀 **Self-update** — `qmm update` swaps binary without killing shells.
 
@@ -72,6 +72,8 @@ qmm --version
 ```
 
 Your first minute (`Ctrl-a` = prefix, press-release then next key):
+
+> 💡 Forgot a key? Press `Ctrl-a ?` anytime — the built-in cheatsheet shows you how to operate qmm, no docs needed.
 
 1. `Ctrl-a |` / `-` split, new pane takes focus.
 2. `Ctrl-a c`, then `Ctrl-a n` / `p` for windows.
