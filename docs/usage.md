@@ -1,0 +1,299 @@
+# Usage
+
+Prefix is `Ctrl-a`: press and release it, then press the next key.
+
+## Panes and windows
+
+| Keys | Action |
+| :--- | :--- |
+| `Ctrl-a` `\|` | Split left/right |
+| `Ctrl-a` `-` | Split top/bottom |
+| `Ctrl-a` `c` | New window |
+| `Ctrl-a` `n` / `p` | Next / previous window |
+| `Ctrl-a` `l` | Back to last window |
+| `Ctrl-a` `Shift+←/→` | Move active window one slot (stops at either end) |
+| `Ctrl-a` `0`–`9` | Switch to window number (two digits wait briefly) |
+| `Ctrl-a` `o` | Cycle to next pane |
+| `Ctrl-a` `q` | Show pane numbers / jump to pane |
+| `Ctrl-a` `m` | Move active pane to another window (preview with `←`/`→`, `c` new, `Enter` confirm) |
+| `Ctrl-a` `s` | Open categorized settings |
+| `Ctrl-a` `S` | Sessions (switch / new) |
+| `Ctrl-a` `f` | Freeze or thaw the active window |
+| `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
+| `Ctrl-a` `x` | Close current pane |
+| `Ctrl-a` `&` | Shut down session (confirm) |
+| `Ctrl-a` `z` | Toggle floating pane zoom |
+| `Ctrl-a` `[` | Enter scrollback / copy mode |
+| `Ctrl-a` `]` | Paste the last copied text |
+| `Ctrl-a` `=` | Choose from paste history |
+| `Ctrl-a` `d` | Detach; the session keeps running |
+| `Ctrl-a` `Ctrl+←/→/↑/↓` | Resize pane (repeatable) |
+| `Ctrl-a` `Ctrl+a` | Send a literal `Ctrl-a` to the app |
+| `Ctrl-a` `?` | Show categorized key help |
+
+The split keys match the divider they draw: `|` separates left/right panes
+and `-` separates top/bottom panes. New panes and windows take focus
+immediately, so the next keystrokes go to the shell you just opened.
+
+Press `Ctrl-a` `f` to freeze a window for every attached client. Output keeps
+updating, and the split layout and zoom stay in place. A frozen tab shows
+`[F]`. The active window displays **Frozen · Ctrl-A f to thaw**. You can
+switch windows, open help or detach while it is frozen. Thaw the window to
+type, paste or edit its panes again. Freeze lasts for the live window's
+lifetime. A window created from a saved layout starts editable.
+
+Window tabs can be reordered by dragging them with the mouse or with
+`Ctrl-a` `Shift+←/→`. A drop inserts the grabbed tab at the boundary under the
+pointer, and qmm renumbers every window densely `0..N-1` to match the new
+order; the active window and `Ctrl-a` `l` last-window pointer follow their
+windows. Numeric jumps use the new numbers. A plain tab click switches windows
+when released, while dragging an inactive tab does not select it. The order
+lives in the running session, so detach/reattach keeps it but a server restart
+does not. Some terminals consume Shift-arrow chords themselves; configure the
+host terminal to pass them through if `Ctrl-a` `Shift+←/→` does nothing.
+
+### Fast, precise pane movement
+
+`Ctrl-a` `q` is tmux-style `display-panes`: a large, color-coded number
+appears in every pane and the status bar hints at the range. Press a number to
+focus that pane; `Esc`, `q`, `Ctrl-c`, or any other non-number key cancels.
+The overlay belongs only to the attached client and clears after about two
+seconds. Numbers start at zero and follow pane creation order.
+
+With more than ten panes, a first digit that could begin a two-digit number
+waits briefly: type the next digit, press Enter to accept the first digit, or
+wait for automatic selection. Jumping to a hidden pane while zoomed restores
+the split layout.
+
+Ctrl-arrow resize keys are repeatable: after `Ctrl-a` `Ctrl+→`, keep Ctrl held
+and press another arrow within half a second to resize again without another
+prefix. A different Ctrl-arrow works in the same repeat window; any other
+key, a new prefix, or the timeout ends it and returns Ctrl-arrow input to
+the pane.
+
+## Help and settings, right where you work
+
+`Ctrl-a` `?` opens a categorized, color-coded cheatsheet for pane, window,
+layout, session, and mouse commands. Modifier names are spelled out for
+arrow chords and `Ctrl+a`; uppercase `S` and `L` remain the sessions and
+saved-layout keys. Settings, sessions, and saved-layout menus keep the
+original 78×22 cap, while help uses a content-sized panel: large enough for
+two complete columns on wide terminals, with extra rows for wrapping, but
+still centered with margins. Help shows two columns only when every complete
+key and description fits on one line; on shorter or narrower terminals it
+uses one scrollable column and wraps long descriptions. Scroll with `↑` /
+`↓`, `PgUp` / `PgDn`, or `j` / `k`; press `Esc`, `q`, or almost any other
+key to close it. The menu is local to the attached client.
+
+`Ctrl-a` `s` opens a categorized, scrollable settings page. Use `↑` / `↓`
+(or `j` / `k`), `PgUp` / `PgDn`, `Home` / `End`, or `g` / `G` to move; press
+`←` / `→` (or `h` / `l`), Enter, Space, or Tab to cycle a value. Press `r` or
+`Ctrl-r` to reload external config edits, or `q`, `Esc`, `Ctrl-c`, `s`, or
+`Ctrl-a` `s` to close.
+
+Settings include the theme, status clock, cursor shape (`Block`, `Underline`, or
+`Bar`), cursor blink, pane-number timeout, double-click zoom, keyboard resize
+step, automatic window names, shutdown confirmation, and the copy-selection key.
+
+**Theme** selects one of the built-in palettes or **Default (terminal)**. A
+named theme colors every piece of qmm chrome — status and copy bars, borders,
+help, settings, dialogs, pane numbers, text selection, and the copy cursor —
+and applies a full 256-color ANSI table to pane output. Entries 0–15
+come from the theme's semantic colors; the standard 16–231 color cube and the
+232–255 grayscale ramp are tinted toward the theme background, accent, and
+text. qmm reports the named palette to applications that query the terminal
+and adjusts themed text when an indexed background makes it hard to read.
+Explicit RGB colors are preserved. The default theme preserves the classic qmm
+colors and does not change pane output. Themes are saved as
+`theme` under `[appearance]` in `config.toml`.
+
+The selected theme sets the status bar colors and uses its accent for the
+active pane border and active window tab. Copy mode, pane movement, and pane
+numbering use a distinct status bar background from the same theme. qmm ignores
+legacy `status_bar_color`, `active_pane_border`, and `status_line_color` entries
+and drops them when it next saves settings.
+
+The default caret is a steady block. Turn **Cursor blink** on for the 500 ms
+blink cycle. **Cursor shape** uses the host terminal's native DECSCUSR caret — steady block, underline, or bar — so the
+underlying pane text stays visible. qmm toggles that caret's visibility for
+blinking, keeping its rate independent of pane output and frame rate.
+Applications still control cursor visibility; their own DECSCUSR style requests
+are ignored. Terminals without DECSCUSR fall back to their default cursor shape.
+
+The built-in themes mirror qcode's catalog:
+
+| Theme family | Dark ID | Light ID |
+| --- | --- | --- |
+| Catppuccin | `catppuccin-mocha` | `catppuccin-latte` |
+| Dracula | `dracula` | `alucard` |
+| Gruvbox | `gruvbox-dark` | `gruvbox-light` |
+| Solarized | `solarized-dark` | `solarized-light` |
+| Nord | `nord-dark` | `nord-light` |
+| Tokyo Night | `tokyo-night` | `tokyo-night-day` |
+| One | `one-dark` | `one-light` |
+| Rosé Pine | `rose-pine` | `rose-pine-dawn` |
+| Everforest | `everforest-dark` | `everforest-light` |
+| Kanagawa | `kanagawa-wave` | `kanagawa-lotus` |
+| Ayu | `ayu-dark` | `ayu-light` |
+| Flexoki | `flexoki-dark` | `flexoki-light` |
+| Night Owl | `night-owl` | `light-owl` |
+| Monokai | `monokai` | — |
+| GitHub | `github-dark` | `github-light` |
+
+See [configuration](configuration.md) for where settings live and how
+external edits, backups, and warnings work.
+
+## Saved layouts
+
+`Ctrl-a` `L` opens the saved-layout menu for the attached client. A
+layout is a reusable template for one window: its split tree plus each pane's
+foreground command line and working directory at save time.
+
+- `s`, or Enter on **+ Save current window**, prompts for a name. Names use
+  letters, digits, `.`, `_`, and `-` (up to 32 characters). Enter with an empty
+  name picks `layout-N`. Saving over an existing name asks for `y/n`
+  confirmation.
+- Enter on a saved layout restores it into a new window and makes that window
+  active; the current window is untouched. The new window is named after the
+  layout and keeps that name instead of automatic process renaming.
+- `d` deletes the selected saved layout after `y/n` confirmation.
+- `q`, `Esc`, `Ctrl-c`, or `Ctrl-a` `L` closes the menu; on short
+  terminals the list scrolls like help and settings.
+
+Each restored pane opens the usual interactive login shell (`$SHELL -l`) in
+its saved working directory. qmm submits the saved command and arguments as a
+foreground job. Shell startup files apply just as they do in a new pane. When
+the command finishes, fails, or is interrupted with `Ctrl-c`, its output stays
+in the pane and the shell accepts the next command. Type `exit` at the prompt
+or press `Ctrl-a` `x` to close the pane.
+
+Layouts capture the running program's arguments. Shell history, pipelines,
+redirections, and environment changes made by hand in the original shell are
+outside that snapshot.
+
+Layouts persist in `layouts.toml` in the same directory as `config.toml`
+(including when `QMM_CONFIG` points elsewhere) with `0600` permissions and
+atomic writes. The menu reloads the file when it opens. A malformed file is
+backed up as `layouts.toml.<timestamp>.bak`; a file written by a newer qmm is
+reported and left untouched. Because the file stores command arguments, treat
+it like shell history.
+
+## Scrollback and vim-style copy mode
+
+`Ctrl-a` `[` opens copy mode inside the active pane: a view of that pane's
+scrollback (2,000 lines per pane) plus its current screen, drawn in the pane's
+own rectangle. The view opens on the pane's cursor — the line you were typing
+at — with the bottom of the buffer in view, so the live screen maps onto the
+pane exactly as you left it. The other panes and dividers stay visible and
+live, and the view follows the pane when the layout changes. Instead of
+stacking a second status line under the pane, the copy status line takes over
+the bottom status-bar row in its own color, so the pane keeps every row for
+scrollback. Movement is vim-style, and the view belongs only to the attached
+client that opened it — other clients keep using the pane as usual. Copy mode
+is modal for the keyboard: keys drive the view, and `Esc`, `q`, or `Ctrl-c`
+(with no selection) leave it. Copy the selection with the configured copy key
+(`Ctrl-Y` by default; see settings above), or with `y` or `Enter`;
+`Ctrl-c` copies while a `v`/`V`/`Ctrl-v` selection is active. A drag that leaves
+the pane still extends the selection, clamped to the pane's edges; clicking
+another pane or a divider leaves copy mode and performs that click.
+
+Dragging over text with the mouse selects it without entering copy mode; see
+[Mouse shortcuts](#mouse-shortcuts). The selection highlight stays visible
+until you copy it or click elsewhere.
+
+| Key | Action |
+| :--- | :--- |
+| `h` / `j` / `k` / `l`, arrows | Move by character / line |
+| `w` / `b` / `e` | Next word / previous word / word end |
+| `0` / `^` / `$` | Line start / first non-blank / line end |
+| `g` `g`, `G` | First line / last line (`15G` jumps to line 15) |
+| `H` / `M` / `L` | Top / middle / bottom of the visible page |
+| `Ctrl-u` / `Ctrl-d`, `Ctrl-b` / `Ctrl-f`, `PgUp` / `PgDn` | Half / full page |
+| `/` / `?`, `n` / `N` | Search forward / backward, repeat / reverse |
+| `v` / `V` / `Ctrl-v` | Character / line / rectangle selection |
+| `Ctrl-Y` (configurable) | Copy the selection and leave copy mode |
+| `y`, Enter, `Ctrl-c` with selection | Copy the selection and leave copy mode |
+| `q`, `Esc`, `Ctrl-c` with no selection | Leave copy mode without copying |
+
+The **Copy mode** settings section offers `Ctrl-Y` (default),
+`Ctrl-Shift-X`, `Ctrl-Shift-C`, and `Ctrl-Insert`. The corresponding
+`copy_key` IDs under `[copy]` in `config.toml` are `ctrl-y`,
+`ctrl-shift-x`, `ctrl-shift-c`, and `ctrl-insert`. The default is a single
+control byte (`^Y`) that every terminal forwards untouched, whereas
+modified-letter chords are regularly claimed by the host terminal for its own
+clipboard — or collapsed to the unmodified key — long before qmm's pty sees
+them. If copies seem to do nothing, use `y`, `Enter`, or `Ctrl-c` with an
+active keyboard selection, or pick another key — a mouse selection copies with
+the configured key only, since every other key belongs to the pane. The
+[terminal copy-key investigation](investigations/terminal-copy-keys-2026.md)
+has the details and the per-terminal workarounds.
+
+Motions accept a numeric prefix (`10j`, `3w`), and the view follows the
+cursor. `y` with no active selection copies the current line. Copied text goes
+to the host terminal's clipboard through an OSC 52 escape sequence (supported
+by xterm, iTerm2, WezTerm, kitty, and others). qmm also keeps the 20 most
+recent distinct copies in session memory, up to 64 KiB each, shared by all
+attached clients. Copying the same text again moves it to the top.
+
+Use `Ctrl-a` `]` to paste the latest copy into the active pane, even if the
+terminal ignores OSC 52. To paste an older copy, press `Ctrl-a` `=`, move with
+`j`/`k` or the arrow keys, and press `Enter`. Press `Esc` or `q` to cancel.
+The picker shows line breaks as ↵ and pastes the original text. Pasting an
+older entry keeps the latest copy ready on `Ctrl-a` `]`.
+
+Scrollback is line-oriented: ordinary shell output is captured as it scrolls
+off the top, while alternate-screen applications (vim, less, top) are not
+added to the history. The mouse wheel scrolls copy mode; wheel-up enters it
+from a live pane and wheel-down at the bottom closes it.
+
+### Mouse shortcuts
+
+Click a pane to focus it; double-click a pane to float it above the split as a
+centered zoom overlay, or double-click the floating pane to restore the
+layout. Click a window name in the status bar to switch windows, drag a
+border between panes to resize live, or drag a status-bar tab to reorder
+windows (only the dragging client sees the insertion marker, and the new order
+commits on release). Right-drag a pane onto another pane in the same unzoomed
+window to preview a swap, or onto another window's tab to preview a move.
+Release over the target to commit. The dragged pane gets focus. Release on
+the source pane or a divider to cancel. Use `Ctrl-a` `m` if your terminal intercepts
+right-button input. Scrolling the wheel enters copy mode and moves through the
+active pane's scrollback (see above).
+The wheel also scrolls help, settings, sessions, saved layouts, and paste
+history while those menus are open. A wheel event dismisses the transient
+pane numbers. While copy mode is open, a press outside its pane leaves copy
+mode and then focuses, selects, drags, or switches windows as usual.
+
+Left-drag across text in a pane to select it. The moment the pointer leaves the
+cell it started in, qmm draws a character-wise selection over a frozen
+snapshot of that pane, so the highlight stays put while output keeps arriving.
+The selection is not a mode: it never takes the keyboard and never blocks other
+actions. Press the configured copy key — `Ctrl-Y` by default — to copy
+the selection to the host clipboard and qmm's paste history and return to the
+live pane, where `Ctrl-a` `]` pastes it. `y`, `Enter`, `Esc`, and `Ctrl-c` are
+ordinary keys here and go to the shell, just like everything else. Scrolling
+the wheel with a selection active extends it into (or back out of) the
+scrollback; wheel-down on the newest line ends it.
+
+Because qmm asks the terminal for mouse events, a plain drag belongs to qmm and
+the terminal makes no selection of its own. Most terminals let you hold
+`Shift` while dragging to override that: the terminal then selects and copies
+with its own chords, at the cost of covering only the visible screen (qmm runs
+on the alternate screen) and of qmm ignoring that gesture entirely.
+
+Any other input ends the selection and then does what it normally does: typing
+returns to the shell, clicking another pane focuses it, clicking a status-bar
+tab switches windows, double-clicking zooms, and prefix chords such as
+`Ctrl-a` `[` or `Ctrl-a` `d` still work. Plain clicks (no drag) behave as
+before: click to focus, double-click to zoom.
+
+## Deliberate shutdown
+
+Unless **Confirm shutdown** is off, the destructive `Ctrl-a` `&` chord opens a
+modal confirmation before ending qmm's single session. Press `y` or Enter
+to shut down every window and pane; `n`, `q`, `Esc`, or `Ctrl-c` cancels.
+Other keys are swallowed while the dialog is open. The dialog is local to the
+attached client; `qmm kill-server` shuts down immediately without a prompt.
+
+When the shell in the last pane of the last window exits, the session ends and
+attached clients exit with it. This shell-driven exit is not prompted.
