@@ -12,6 +12,9 @@ func extractStr(term Terminal, x0, x1, row int) string {
 	var s []rune
 	for i := x0; i <= x1; i++ {
 		attr := term.Cell(i, row)
+		if attr.Mode&AttrWideDummy != 0 {
+			continue
+		}
 		s = append(s, attr.Char)
 	}
 	return string(s)
@@ -47,8 +50,20 @@ func TestParseRetainsUTF8AcrossReadBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := extractStr(term, 0, 2, 0); got != "A界Z" {
+	if got := extractStr(term, 0, 3, 0); got != "A界Z" {
 		t.Fatalf("screen text = %q, want A界Z", got)
+	}
+	if cell := term.Cell(1, 0); cell.Char != '界' || cell.Mode&AttrWide == 0 {
+		t.Fatalf("cell(1,0) = %+v, want wide '界'", cell)
+	}
+	if cell := term.Cell(2, 0); cell.Char != 0 || cell.Mode&AttrWideDummy == 0 {
+		t.Fatalf("cell(2,0) = %+v, want wide dummy", cell)
+	}
+	if cell := term.Cell(3, 0); cell.Char != 'Z' || cell.Mode&(AttrWide|AttrWideDummy) != 0 {
+		t.Fatalf("cell(3,0) = %+v, want 'Z'", cell)
+	}
+	if cur := term.Cursor(); cur.X != 4 || cur.Y != 0 {
+		t.Fatalf("cursor = (%d,%d), want (4,0)", cur.X, cur.Y)
 	}
 }
 
@@ -274,5 +289,193 @@ func TestModifyOtherKeysDoesNotClobberSGR(t *testing.T) {
 	}
 	if got := term.ModifyOtherKeys(); got != 0 {
 		t.Fatalf("ModifyOtherKeys after RIS = %d, want 0", got)
+	}
+}
+
+func TestWideCharCursorMovementAndEditing(t *testing.T) {
+	var reply bytes.Buffer
+	term := New(WithSize(20, 4), WithWriter(&reply))
+
+	// Sequential Chinese characters occupy 2 columns each and advance cursor by 2.
+	if _, err := term.Write([]byte("$ 中文測試\x1b[6n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := extractStr(term, 0, 9, 0); got != "$ 中文測試" {
+		t.Fatalf("row 0 = %q, want %q", got, "$ 中文測試")
+	}
+	if cur := term.Cursor(); cur.X != 10 || cur.Y != 0 {
+		t.Fatalf("cursor after '$ 中文測試' = (%d,%d), want (10,0)", cur.X, cur.Y)
+	}
+	if got, want := reply.String(), "\x1b[1;11R"; got != want {
+		t.Fatalf("CPR reply = %q, want %q", got, want)
+	}
+
+	// Moving left by 2 columns (\b\b or CSI 2 D) steps one Chinese character at a time.
+	for _, wantX := range []int{8, 6, 4, 2} {
+		if _, err := term.Write([]byte("\b\b")); err != nil {
+			t.Fatal(err)
+		}
+		if cur := term.Cursor(); cur.X != wantX {
+			t.Fatalf("cursor after \\b\\b = %d, want %d", cur.X, wantX)
+		}
+	}
+	// Moving right by 2 columns (CSI 2 C) steps forward one Chinese character at a time.
+	if _, err := term.Write([]byte("\x1b[2C")); err != nil {
+		t.Fatal(err)
+	}
+	if cur := term.Cursor(); cur.X != 4 {
+		t.Fatalf("cursor after CSI 2 C = %d, want 4", cur.X)
+	}
+
+	// Insert a Chinese character in the middle using ICH (CSI 2 @): no stray space.
+	if _, err := term.Write([]byte("\x1b[2@新")); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimRight(extractStr(term, 0, 19, 0), " "); got != "$ 中新文測試" {
+		t.Fatalf("row after ICH insert = %q, want %q", got, "$ 中新文測試")
+	}
+	if cur := term.Cursor(); cur.X != 6 {
+		t.Fatalf("cursor after ICH insert = %d, want 6", cur.X)
+	}
+
+	// Insert a Chinese character using IRM (CSI 4 h ... CSI 4 l): no stray space.
+	if _, err := term.Write([]byte("\x1b[4h字\x1b[4l")); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimRight(extractStr(term, 0, 19, 0), " "); got != "$ 中新字文測試" {
+		t.Fatalf("row after IRM insert = %q, want %q", got, "$ 中新字文測試")
+	}
+	if cur := term.Cursor(); cur.X != 8 {
+		t.Fatalf("cursor after IRM insert = %d, want 8", cur.X)
+	}
+
+	// Delete a Chinese character using DCH (CSI 2 P).
+	if _, err := term.Write([]byte("\x1b[2P")); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimRight(extractStr(term, 0, 19, 0), " "); got != "$ 中新字測試" {
+		t.Fatalf("row after DCH 2 = %q, want %q", got, "$ 中新字測試")
+	}
+
+	// Positioning with CHA (CSI G) places the next Chinese char right after the previous one.
+	if _, err := term.Write([]byte("\x1b[2;1H你\x1b[3G好")); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimRight(extractStr(term, 0, 19, 1), " "); got != "你好" {
+		t.Fatalf("row 1 after CHA = %q, want %q", got, "你好")
+	}
+	if cur := term.Cursor(); cur.X != 4 || cur.Y != 1 {
+		t.Fatalf("cursor after CHA = (%d,%d), want (4,1)", cur.X, cur.Y)
+	}
+
+	// Backspacing a Chinese character via \b\b  \b\b erases only that character.
+	if _, err := term.Write([]byte("\b\b  \b\b")); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimRight(extractStr(term, 0, 19, 1), " "); got != "你" {
+		t.Fatalf("row 1 after backspace = %q, want %q", got, "你")
+	}
+	if cur := term.Cursor(); cur.X != 2 || cur.Y != 1 {
+		t.Fatalf("cursor after backspace = (%d,%d), want (2,1)", cur.X, cur.Y)
+	}
+}
+
+func TestWideCharOverwriteAndEraseKeepGridValid(t *testing.T) {
+	assertValidRow := func(term Terminal, cols, row int) {
+		t.Helper()
+		for x := 0; x < cols; x++ {
+			c := term.Cell(x, row)
+			if c.Mode&AttrWide != 0 {
+				if x+1 >= cols || term.Cell(x+1, row).Mode&AttrWideDummy == 0 {
+					t.Fatalf("orphaned AttrWide at (%d,%d): %+v", x, row, c)
+				}
+			}
+			if c.Mode&AttrWideDummy != 0 {
+				if x == 0 || term.Cell(x-1, row).Mode&AttrWide == 0 {
+					t.Fatalf("orphaned AttrWideDummy at (%d,%d): %+v", x, row, c)
+				}
+			}
+		}
+	}
+
+	term := New(WithSize(10, 2))
+	// Overwrite left half of '中' with 'a'.
+	_, _ = term.Write([]byte("中文\x1b[1Ga"))
+	assertValidRow(term, 10, 0)
+	if got := strings.TrimRight(extractStr(term, 0, 9, 0), " "); got != "a 文" {
+		t.Fatalf("after left overwrite = %q, want %q", got, "a 文")
+	}
+
+	// Overwrite right half of '文' (col 3) with 'b'.
+	_, _ = term.Write([]byte("\x1b[4Gb"))
+	assertValidRow(term, 10, 0)
+	if got := strings.TrimRight(extractStr(term, 0, 9, 0), " "); got != "a  b" {
+		t.Fatalf("after right overwrite = %q, want %q", got, "a  b")
+	}
+
+	// Overwrite spanning two wide chars: '中文' at 0..3, write '新' at col 1..2.
+	_, _ = term.Write([]byte("\x1b[2;1H中文\x1b[2;2H新"))
+	assertValidRow(term, 10, 1)
+	if got := strings.TrimRight(extractStr(term, 0, 9, 1), " "); got != " 新" {
+		t.Fatalf("after straddling wide overwrite = %q, want %q", got, " 新")
+	}
+
+	// Erase to end of line starting on dummy half (col 2).
+	_, _ = term.Write([]byte("\x1b[2;3H\x1b[K"))
+	assertValidRow(term, 10, 1)
+	if got := strings.TrimRight(extractStr(term, 0, 9, 1), " "); got != "" {
+		t.Fatalf("after EL on dummy half = %q, want empty", got)
+	}
+
+	// Shrinking horizontally through a wide char leaves no orphaned AttrWide.
+	_, _ = term.Write([]byte("\x1b[1;1H中文測試"))
+	term.Resize(5, 2)
+	assertValidRow(term, 5, 0)
+	if got := strings.TrimRight(extractStr(term, 0, 4, 0), " "); got != "中文" {
+		t.Fatalf("after shrink = %q, want %q", got, "中文")
+	}
+}
+
+func TestWideCharWrapAndZeroWidthCombining(t *testing.T) {
+	// Odd width (5): '中文' fills cols 0..3, '字' cannot fit in col 4 so it wraps.
+	term := New(WithSize(5, 3))
+	_, _ = term.Write([]byte("\x1b[48;5;235m中文字"))
+	if got := strings.TrimRight(extractStr(term, 0, 4, 0), " "); got != "中文" {
+		t.Fatalf("row 0 = %q, want 中文", got)
+	}
+	if cell := term.Cell(4, 0); cell.Char != ' ' || cell.BG != Color(235) {
+		t.Fatalf("trailing pad cell(4,0) = %+v, want space with BG 235", cell)
+	}
+	if !term.RowWrapped(0) {
+		t.Fatal("row 0 should be marked wrapped when wide char wraps from last column")
+	}
+	if got := strings.TrimRight(extractStr(term, 0, 4, 1), " "); got != "字" {
+		t.Fatalf("row 1 = %q, want 字", got)
+	}
+	if cur := term.Cursor(); cur.X != 2 || cur.Y != 1 {
+		t.Fatalf("cursor = (%d,%d), want (2,1)", cur.X, cur.Y)
+	}
+
+	// Even width (4): '中文' fills cols 0..3 exactly, next char wraps and sets RowWrapped.
+	term2 := New(WithSize(4, 2))
+	_, _ = term2.Write([]byte("中文A"))
+	if !term2.RowWrapped(0) {
+		t.Fatal("row 0 should be marked wrapped after exact wide-char fill")
+	}
+	if got := extractStr(term2, 0, 3, 0); got != "中文" {
+		t.Fatalf("row 0 = %q, want 中文", got)
+	}
+	if got := term2.Cell(0, 1).Char; got != 'A' {
+		t.Fatalf("cell(0,1) = %q, want A", got)
+	}
+
+	// Zero-width combining mark does not advance cursor column.
+	term3 := New(WithSize(10, 2))
+	_, _ = term3.Write([]byte("e\u0301x"))
+	if cur := term3.Cursor(); cur.X != 2 {
+		t.Fatalf("cursor after combining mark = %d, want 2", cur.X)
+	}
+	if got := extractStr(term3, 0, 1, 0); got != "ex" {
+		t.Fatalf("row after combining mark = %q, want ex", got)
 	}
 }

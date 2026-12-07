@@ -91,7 +91,7 @@ func (t *State) handleCSI() {
 	default:
 		goto unknown
 	case '@': // ICH - insert <n> blank char
-		t.insertBlanks(c.arg(0, 1))
+		t.insertBlanks(c.maxarg(0, 1))
 	case 'A': // CUU - cursor <n> up
 		t.moveTo(t.cur.X, t.cur.Y-c.maxarg(0, 1))
 	case 'B', 'e': // CUD, VPR - cursor <n> down
@@ -187,9 +187,9 @@ func (t *State) handleCSI() {
 	case 'M': // DL - delete <n> lines
 		t.deleteLines(c.arg(0, 1))
 	case 'X': // ECH - erase <n> chars
-		t.clear(t.cur.X, t.cur.Y, t.cur.X+c.arg(0, 1)-1, t.cur.Y)
+		t.clear(t.cur.X, t.cur.Y, t.cur.X+c.maxarg(0, 1)-1, t.cur.Y)
 	case 'P': // DCH - delete <n> chars
-		t.deleteChars(c.arg(0, 1))
+		t.deleteChars(c.maxarg(0, 1))
 	case 'Z': // CBT - cursor backward tabulation <n> tab stops
 		n := c.arg(0, 1)
 		for i := 0; i < n; i++ {

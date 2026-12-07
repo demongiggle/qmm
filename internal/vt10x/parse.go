@@ -1,7 +1,20 @@
 package vt10x
 
+import "github.com/rivo/uniseg"
+
 func isControlCode(c rune) bool {
 	return c < 0x20 || c == 0177
+}
+
+func runeWidth(c rune) int {
+	if c >= 0x20 && c < 0x7f {
+		return 1
+	}
+	w := uniseg.StringWidth(string(c))
+	if w > 2 {
+		return 2
+	}
+	return w
 }
 
 func (t *State) parse(c rune) {
@@ -11,22 +24,39 @@ func (t *State) parse(c rune) {
 			return
 		}
 	}
+	width := runeWidth(c)
+	if width == 0 {
+		return
+	}
 	// TODO: update selection; see st.c:2450
 
 	if t.mode&ModeWrap != 0 && t.cur.State&cursorWrapNext != 0 {
-		t.lines[t.cur.Y][t.cur.X].Mode |= attrWrap
+		t.lines[t.cur.Y][t.cols-1].Mode |= attrWrap
 		t.newline(true)
 	}
 
-	if t.mode&ModeInsert != 0 && t.cur.X+1 < t.cols {
-		// TODO: move shiz, look at st.c:2458
-		t.logln("insert mode not implemented")
+	if width == 2 && t.cur.X+1 >= t.cols {
+		if t.cols < 2 {
+			return
+		}
+		if t.mode&ModeWrap != 0 {
+			t.clear(t.cur.X, t.cur.Y, t.cur.X, t.cur.Y)
+			t.lines[t.cur.Y][t.cols-1].Mode |= attrWrap
+			t.newline(true)
+		} else {
+			t.moveTo(t.cols-2, t.cur.Y)
+		}
 	}
 
-	t.setChar(c, &t.cur.Attr, t.cur.X, t.cur.Y)
-	if t.cur.X+1 < t.cols {
-		t.moveTo(t.cur.X+1, t.cur.Y)
+	if t.mode&ModeInsert != 0 && t.cur.X+width < t.cols {
+		t.insertBlanks(width)
+	}
+
+	t.setChar(c, &t.cur.Attr, t.cur.X, t.cur.Y, width)
+	if t.cur.X+width < t.cols {
+		t.moveTo(t.cur.X+width, t.cur.Y)
 	} else {
+		t.cur.X = t.cols - 1
 		t.cur.State |= cursorWrapNext
 	}
 }
@@ -154,7 +184,7 @@ func (t *State) parseEscTest(c rune) {
 	if c == '8' {
 		for y := 0; y < t.rows; y++ {
 			for x := 0; x < t.cols; x++ {
-				t.setChar('E', &t.cur.Attr, x, y)
+				t.setChar('E', &t.cur.Attr, x, y, 1)
 			}
 		}
 	}

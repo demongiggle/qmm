@@ -19,6 +19,8 @@ const (
 	AttrItalic
 	AttrBlink
 	attrWrap
+	AttrWide
+	AttrWideDummy
 )
 
 const (
@@ -365,20 +367,53 @@ var gfxCharTable = [62]rune{
 	'│', '≤', '≥', 'π', '≠', '£', '·', // x - ~
 }
 
-func (t *State) setChar(c rune, attr *Glyph, x, y int) {
+func (t *State) clearWideAt(x, y int) {
+	if y < 0 || y >= t.rows || x < 0 || x >= t.cols {
+		return
+	}
+	mode := t.lines[y][x].Mode
+	if mode&AttrWide != 0 && x+1 < t.cols && t.lines[y][x+1].Mode&AttrWideDummy != 0 {
+		t.lines[y][x+1].Char = ' '
+		t.lines[y][x+1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+	} else if mode&AttrWideDummy != 0 && x > 0 && t.lines[y][x-1].Mode&AttrWide != 0 {
+		t.lines[y][x-1].Char = ' '
+		t.lines[y][x-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+	}
+}
+
+func (t *State) setChar(c rune, attr *Glyph, x, y, width int) {
 	if attr.Mode&attrGfx != 0 {
 		if c >= 0x41 && c <= 0x7e && gfxCharTable[c-0x41] != 0 {
 			c = gfxCharTable[c-0x41]
+			width = 1
 		}
 	}
 	t.changed |= ChangedScreen
 	t.dirty[y] = true
-	t.lines[y][x] = *attr
-	t.lines[y][x].Char = c
+
+	t.clearWideAt(x, y)
+	if width == 2 && x+1 < t.cols {
+		t.clearWideAt(x+1, y)
+	}
+
+	g := *attr
+	g.Char = c
+	g.Mode &^= AttrWide | AttrWideDummy | attrWrap
 	//if t.options.BrightBold && attr.Mode&AttrBold != 0 && attr.FG < 8 {
 	if attr.Mode&AttrBold != 0 && attr.FG < 8 {
-		t.lines[y][x].FG = attr.FG + 8
+		g.FG = attr.FG + 8
 	}
+	if width == 2 && x+1 < t.cols {
+		g.Mode |= AttrWide
+		t.lines[y][x] = g
+
+		dummy := g
+		dummy.Char = 0
+		dummy.Mode = (g.Mode &^ AttrWide) | AttrWideDummy
+		t.lines[y][x+1] = dummy
+		return
+	}
+	t.lines[y][x] = g
 }
 
 func (t *State) defaultCursor() Cursor {
@@ -438,6 +473,16 @@ func (t *State) resize(cols, rows int) bool {
 	for i := 0; i < minrows; i++ {
 		copy(t.lines[i], lines[i])
 		copy(t.altLines[i], altLines[i])
+		if cols < t.cols && cols > 0 {
+			if t.lines[i][cols-1].Mode&AttrWide != 0 {
+				t.lines[i][cols-1].Char = ' '
+				t.lines[i][cols-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+			}
+			if t.altLines[i][cols-1].Mode&AttrWide != 0 {
+				t.altLines[i][cols-1].Char = ' '
+				t.altLines[i][cols-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+			}
+		}
 	}
 	copy(t.tabs, tabs)
 	if cols > t.cols {
@@ -480,6 +525,14 @@ func (t *State) clear(x0, y0, x1, y1 int) {
 	t.changed |= ChangedScreen
 	for y := y0; y <= y1; y++ {
 		t.dirty[y] = true
+		if x0 > 0 && t.lines[y][x0].Mode&AttrWideDummy != 0 && t.lines[y][x0-1].Mode&AttrWide != 0 {
+			t.lines[y][x0-1].Char = ' '
+			t.lines[y][x0-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		}
+		if x1+1 < t.cols && t.lines[y][x1].Mode&AttrWide != 0 && t.lines[y][x1+1].Mode&AttrWideDummy != 0 {
+			t.lines[y][x1+1].Char = ' '
+			t.lines[y][x1+1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		}
 		for x := x0; x <= x1; x++ {
 			t.lines[y][x] = Glyph{
 				Char: ' ',
@@ -710,7 +763,6 @@ func (t *State) setMode(priv bool, set bool, args []int) {
 				t.modMode(set, ModeKeyboardLock)
 			case 4: // IRM - insertion-replacement
 				t.modMode(set, ModeInsert)
-				t.logln("insert mode not implemented")
 			case 12: // SRM - send/receive
 				t.modMode(set, ModeEcho)
 			case 20: // LNM - linefeed/newline
@@ -816,6 +868,9 @@ func (t *State) setAttr(attr []int) {
 }
 
 func (t *State) insertBlanks(n int) {
+	if n <= 0 {
+		return
+	}
 	src := t.cur.X
 	dst := src + n
 	size := t.cols - dst
@@ -824,9 +879,25 @@ func (t *State) insertBlanks(n int) {
 
 	if dst >= t.cols {
 		t.clear(t.cur.X, t.cur.Y, t.cols-1, t.cur.Y)
-	} else {
-		copy(t.lines[t.cur.Y][dst:dst+size], t.lines[t.cur.Y][src:src+size])
-		t.clear(src, t.cur.Y, dst-1, t.cur.Y)
+		return
+	}
+	if src > 0 && t.lines[t.cur.Y][src].Mode&AttrWideDummy != 0 && t.lines[t.cur.Y][src-1].Mode&AttrWide != 0 {
+		t.lines[t.cur.Y][src-1].Char = ' '
+		t.lines[t.cur.Y][src-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[t.cur.Y][src].Char = ' '
+		t.lines[t.cur.Y][src].Mode &^= AttrWide | AttrWideDummy | attrWrap
+	}
+	copy(t.lines[t.cur.Y][dst:dst+size], t.lines[t.cur.Y][src:src+size])
+	if t.lines[t.cur.Y][t.cols-1].Mode&AttrWide != 0 {
+		t.lines[t.cur.Y][t.cols-1].Char = ' '
+		t.lines[t.cur.Y][t.cols-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+	}
+	for x := src; x < dst; x++ {
+		t.lines[t.cur.Y][x] = Glyph{
+			Char: ' ',
+			FG:   DefaultFG,
+			BG:   t.cur.Attr.BG,
+		}
 	}
 }
 
@@ -845,17 +916,34 @@ func (t *State) deleteLines(n int) {
 }
 
 func (t *State) deleteChars(n int) {
-	src := t.cur.X + n
+	if n <= 0 {
+		return
+	}
 	dst := t.cur.X
+	src := dst + n
 	size := t.cols - src
 	t.changed |= ChangedScreen
 	t.dirty[t.cur.Y] = true
 
 	if src >= t.cols {
 		t.clear(t.cur.X, t.cur.Y, t.cols-1, t.cur.Y)
-	} else {
-		copy(t.lines[t.cur.Y][dst:dst+size], t.lines[t.cur.Y][src:src+size])
-		t.clear(t.cols-n, t.cur.Y, t.cols-1, t.cur.Y)
+		return
+	}
+	if dst > 0 && t.lines[t.cur.Y][dst].Mode&AttrWideDummy != 0 && t.lines[t.cur.Y][dst-1].Mode&AttrWide != 0 {
+		t.lines[t.cur.Y][dst-1].Char = ' '
+		t.lines[t.cur.Y][dst-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+	}
+	if t.lines[t.cur.Y][src].Mode&AttrWideDummy != 0 {
+		t.lines[t.cur.Y][src].Char = ' '
+		t.lines[t.cur.Y][src].Mode &^= AttrWide | AttrWideDummy | attrWrap
+	}
+	copy(t.lines[t.cur.Y][dst:dst+size], t.lines[t.cur.Y][src:src+size])
+	for x := t.cols - n; x < t.cols; x++ {
+		t.lines[t.cur.Y][x] = Glyph{
+			Char: ' ',
+			FG:   DefaultFG,
+			BG:   t.cur.Attr.BG,
+		}
 	}
 }
 
@@ -876,6 +964,9 @@ func (t *State) String() string {
 	for y := 0; y < t.rows; y++ {
 		for x := 0; x < t.cols; x++ {
 			attr := t.Cell(x, y)
+			if attr.Mode&AttrWideDummy != 0 {
+				continue
+			}
 			view = append(view, attr.Char)
 		}
 		view = append(view, '\n')

@@ -404,44 +404,66 @@ func TestComposeWideGlyphScrollKeepsBackground(t *testing.T) {
 	}
 }
 
-// TestComposeWideGlyphRightEdgeClip keeps a double-width rune that straddles
-// the pane's right edge from leaving a default-background gap behind.
+// TestComposeWideGlyphRightEdgeClip verifies both right-edge behaviors:
+//  1. When a double-width rune does not fit in the final column of the VT,
+//     auto-wrap leaves a styled blank cell at the right edge and moves the
+//     rune to the next row.
+//  2. When a narrower preview pane rect clips a double-width rune from a wider
+//     VT at its right edge, the straddling column becomes a styled space and
+//     the caret clamps inside the pane.
 func TestComposeWideGlyphRightEdgeClip(t *testing.T) {
-	s := &session{
-
-		panes:      map[int]*pane{},
-		nextPaneID: 3,
-		settings:   defaultSettings(),
+	makeSession := func(vtCols int) *session {
+		s := &session{
+			panes:      map[int]*pane{},
+			nextPaneID: 3,
+			settings:   defaultSettings(),
+		}
+		tree := layout.New(1)
+		tree.Split(1, 2, layout.Vertical)
+		s.windows.insert(0, &window{tree: tree, activePane: 1, name: "zsh"})
+		s.windows.activate(s.windowAt(0))
+		s.panes[1] = &pane{id: 1, vt: vt10x.New(vt10x.WithSize(vtCols, 23))}
+		s.panes[2] = &pane{id: 2, vt: vt10x.New(vt10x.WithSize(vtCols, 23))}
+		return s
 	}
-	tree := layout.New(1)
-	tree.Split(1, 2, layout.Vertical)
-	s.windows.insert(0, &window{tree: tree, activePane: 1, name: "zsh"})
-	s.windows.activate(s.windowAt(0))
-	// 40-column panes so the vt width and the pane rect agree: pane 1 covers
-	// columns 0..39.
-	s.panes[1] = &pane{id: 1, vt: vt10x.New(vt10x.WithSize(40, 23))}
-	s.panes[2] = &pane{id: 2, vt: vt10x.New(vt10x.WithSize(40, 23))}
-	comp := &clientView{}
 
 	// 19 double-width runes fill columns 0..37, one space sits at 38, and a
-	// 20th double-width rune straddles column 39.
+	// 20th double-width rune starts at column 39.
 	var row []rune
 	for i := 0; i < 19; i++ {
 		row = append(row, '日')
 	}
-	row = append(row, ' ')
-	row = append(row, '語')
-	if _, err := s.panes[1].vt.Write([]byte("\x1b[m\x1b[38;5;252m\x1b[48;5;235m\x1b[H\x1b[2J" + string(row))); err != nil {
+	row = append(row, ' ', '語')
+	seq := "\x1b[m\x1b[38;5;252m\x1b[48;5;235m\x1b[H\x1b[2J" + string(row)
+
+	// Same-width VT (40 cols): '語' wraps cleanly to row 1, keeping BG 235 at (39,0).
+	s40 := makeSession(40)
+	if _, err := s40.panes[1].vt.Write([]byte(seq)); err != nil {
+		t.Fatalf("write wrapped row: %v", err)
+	}
+	f40 := (&clientView{}).compose(s40, 80, 24, true)
+	if got := cellAt(f40, 39, 0); got.BG != 235 || got.Ch != ' ' {
+		t.Errorf("wrapped right-edge column (39,0) = %+v, want blank with BG 235", got)
+	}
+	if got := cellAt(f40, 0, 1); got.Ch != '語' || got.BG != 235 {
+		t.Errorf("wrapped rune at (0,1) = %+v, want '語' with BG 235", got)
+	}
+	if f40.CursorX != 2 || f40.CursorY != 1 {
+		t.Errorf("wrapped cursor at (%d,%d), want (2,1)", f40.CursorX, f40.CursorY)
+	}
+
+	// Wider VT (60 cols) rendered into a 40-col pane: '語' straddles col 39 and
+	// is clipped to a styled space, while the caret clamps to the pane edge.
+	s60 := makeSession(60)
+	if _, err := s60.panes[1].vt.Write([]byte(seq)); err != nil {
 		t.Fatalf("write clipped row: %v", err)
 	}
-	f := comp.compose(s, 80, 24, true)
-
-	if got := cellAt(f, 39, 0); got.BG != 235 || got.Ch != ' ' {
+	f60 := (&clientView{}).compose(s60, 80, 24, true)
+	if got := cellAt(f60, 39, 0); got.BG != 235 || got.Ch != ' ' {
 		t.Errorf("clipped column (39,0) = %+v, want blank with BG 235", got)
 	}
-	// The caret expands past the clip too; it must clamp to the pane edge.
-	if f.CursorX != 39 || f.CursorY != 0 {
-		t.Errorf("cursor at (%d,%d), want clamped to (39,0)", f.CursorX, f.CursorY)
+	if f60.CursorX != 39 || f60.CursorY != 0 {
+		t.Errorf("clipped cursor at (%d,%d), want clamped to (39,0)", f60.CursorX, f60.CursorY)
 	}
 }
 

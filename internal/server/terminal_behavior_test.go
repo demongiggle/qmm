@@ -320,3 +320,47 @@ func TestPaneHistoryBoldColorAcrossReads(t *testing.T) {
 		})
 	}
 }
+
+func TestPaneOutputChineseInputCursorAndNoSpuriousSpaces(t *testing.T) {
+	_, c, output := newPaneOutputFixture(t)
+
+	// Simulate a shell prompt + typing Chinese with column positioning (CHA),
+	// cursor stepping left/right by 2 columns, and inserting in place via ICH.
+	output("$ 你\x1b[5G好\x1b[7G世\x1b[9G界")
+	frame := behaviorFrame(t, c)
+	// Each double-width glyph occupies its cell plus one continuation cell;
+	// there must be no extra space cell between adjacent Chinese characters.
+	requireFrameRow(t, frame, 0, "$ 你 好 世 界")
+	if frame.CursorX != 10 || frame.CursorY != 0 {
+		t.Fatalf("cursor after typing Chinese = (%d,%d), want (10,0)", frame.CursorX, frame.CursorY)
+	}
+
+	// Pressing Left once in readline emits \b\b (2 columns): cursor lands on '界' (col 8), not '世' (col 6).
+	output("\b\b")
+	frame = behaviorFrame(t, c)
+	if frame.CursorX != 8 || frame.CursorY != 0 {
+		t.Fatalf("cursor after one Left = (%d,%d), want (8,0) on '界'", frame.CursorX, frame.CursorY)
+	}
+
+	// Pressing Left again emits CSI 2 D: cursor lands on '世' (col 6).
+	output("\x1b[2D")
+	frame = behaviorFrame(t, c)
+	if frame.CursorX != 6 || frame.CursorY != 0 {
+		t.Fatalf("cursor after second Left = (%d,%d), want (6,0) on '世'", frame.CursorX, frame.CursorY)
+	}
+
+	// Inserting '的' before '世' via ICH (CSI 2 @) inserts no stray space.
+	output("\x1b[2@的")
+	frame = behaviorFrame(t, c)
+	requireFrameRow(t, frame, 0, "$ 你 好 的 世 界")
+	if frame.CursorX != 8 || frame.CursorY != 0 {
+		t.Fatalf("cursor after inserting '的' = (%d,%d), want (8,0) on '世'", frame.CursorX, frame.CursorY)
+	}
+
+	// Stepping Right once via CSI 2 C lands on '界' (col 10).
+	output("\x1b[2C")
+	frame = behaviorFrame(t, c)
+	if frame.CursorX != 10 || frame.CursorY != 0 {
+		t.Fatalf("cursor after Right = (%d,%d), want (10,0) on '界'", frame.CursorX, frame.CursorY)
+	}
+}
