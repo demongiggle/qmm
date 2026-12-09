@@ -86,6 +86,13 @@ type attach struct {
 	tabAnchorY  int
 	tabSlot     int
 
+	// Status-bar [+] new-window button: armed on press, fires on release
+	// inside the button. Motion never promotes to a tab drag and the button
+	// is never a pane-move drop target.
+	newWindowArmed   bool
+	newWindowAnchorX int
+	newWindowAnchorY int
+
 	// Text-selection gesture: armed on a press inside a pane, promoted to
 	// selecting once the pointer leaves the press cell. While selecting,
 	// splitter-drag handling is bypassed and motion events stream
@@ -453,6 +460,10 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 		a.selectArmed = true
 		a.selectAnchorX, a.selectAnchorY = x, y
 		a.pendingClick = paneClick{x: x, y: y, paneID: pane.ID, at: time.Now()}
+	case pressed && a.mouseDown && a.newWindowArmed:
+		// [+] press: swallow motion, never promote to a tab drag.
+		// Release inside the button creates the window; elsewhere cancels.
+		return
 	case pressed && a.mouseDown && a.tabArmed:
 		// A tab press becomes a reorder drag once the pointer leaves the
 		// press cell. Leaving the status row cancels instead of selecting.
@@ -511,6 +522,15 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 		a.mouseDown = false
 		a.selectArmed = false
 		a.selecting = false
+		if a.newWindowArmed {
+			if a.insideNewWindowButton(x, y) {
+				debugLog("new window button click at %d,%d", x, y)
+				_ = a.codec.Send(protocol.ActionNewWindow{})
+			}
+			a.clearTabPress()
+			a.clearClicks()
+			return
+		}
 		if a.tabArmed || a.tabDragging {
 			onStatusRow := y == a.statusRow() && x >= 0 && (a.frameCols == 0 || x < a.frameCols)
 			if a.tabDragging {
@@ -633,6 +653,8 @@ func (a *attach) clearTabPress() {
 	a.tabIndex = 0
 	a.tabAnchorX, a.tabAnchorY = 0, 0
 	a.tabSlot = 0
+	a.newWindowArmed = false
+	a.newWindowAnchorX, a.newWindowAnchorY = 0, 0
 }
 
 // cancelTabGesture abandons a status-bar tab press or drag. A promoted drag
@@ -642,6 +664,18 @@ func (a *attach) cancelTabGesture() {
 		_ = a.codec.Send(protocol.ActionWindowDragCancel{})
 	}
 	a.clearTabPress()
+}
+
+// insideNewWindowButton reports whether the pointer is over the pinned-right
+// [+] new-window button on the status row.
+func (a *attach) insideNewWindowButton(x, y int) bool {
+	if y != a.statusRow() {
+		return false
+	}
+	if !a.frame.HasNewWindowButton {
+		return false
+	}
+	return x >= a.frame.NewWindowStart && x < a.frame.NewWindowEnd
 }
 
 // releaseInsideTab reports whether the pointer ended over the tab that armed
@@ -708,12 +742,18 @@ func paneRectContains(p protocol.PaneRect, x, y int) bool {
 
 // handlePress handles a fresh mouse press; reports whether it consumed the
 // press or started a drag. A status-bar tab now arms a potential drag; the
-// window is selected only on release if the pointer did not move.
+// window is selected only on release if the pointer did not move. The
+// pinned-right [+] button arms a click that creates a window on release.
 func (a *attach) handlePress(x, y int) bool {
 	// Status bar press: arm a click/reorder gesture on the tab under the
 	// pointer. Do not switch windows yet; release decides between click and
-	// drop.
+	// drop. The [+] button is checked first and never arms a tab drag.
 	if y == a.statusRow() {
+		if a.insideNewWindowButton(x, y) {
+			a.newWindowArmed = true
+			a.newWindowAnchorX, a.newWindowAnchorY = x, y
+			return true
+		}
 		for _, tab := range a.frame.Tabs {
 			if x >= tab.Start && x < tab.End {
 				a.tabArmed = true

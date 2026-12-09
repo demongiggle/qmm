@@ -77,7 +77,7 @@ var helpSections = []helpSection{
 		Items: []helpItem{
 			{"Click", "Focus pane"},
 			{"Double-click", "Zoom / restore"},
-			{"Tab drag", "Reorder windows / switch"},
+			{"[+] / Tab drag", "New window / reorder+switch"},
 			{"Drag", "Divider resize / text select"},
 			{"Right-drag", "Swap panes or move to tab"},
 		},
@@ -606,6 +606,8 @@ func (c *compositor) drawCompactMenuPanel(frame *protocol.Frame, setCell helpSet
 	frame.Panes = nil
 	frame.Splitters = nil
 	frame.Tabs = nil
+	frame.HasNewWindowButton = false
+	frame.NewWindowStart, frame.NewWindowEnd = 0, 0
 
 	for y := 0; y < max(0, rows-statusRows); y++ {
 		for x := 0; x < cols; x++ {

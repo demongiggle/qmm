@@ -286,6 +286,12 @@ type Frame struct {
 	Panes         []PaneRect
 	Splitters     []Splitter
 	Tabs          []Tab
+	// HasNewWindowButton reports a clickable "[+]" new-window button pinned
+	// right on the status row. NewWindowStart/End is its inclusive-exclusive
+	// column range. Older servers omit it; older clients ignore it.
+	HasNewWindowButton bool
+	NewWindowStart     int
+	NewWindowEnd       int
 }
 
 // Notice is a transient message for the client to surface (e.g. ring the bell).

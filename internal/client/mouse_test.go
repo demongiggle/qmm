@@ -256,3 +256,52 @@ func TestPressOutsideFrameIsIgnored(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 }
+
+func testFrameWithNewWindow(cols, rows int) protocol.Frame {
+	f := testFrame(cols, rows)
+	f.HasNewWindowButton = true
+	f.NewWindowStart = cols - 3
+	f.NewWindowEnd = cols
+	return f
+}
+
+func TestNewWindowButtonClickCreatesWindow(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrameWithNewWindow(80, 24))
+	f.press(78, 23)
+	f.release(78, 23)
+	if msg, ok := f.nextAction().(protocol.ActionNewWindow); !ok {
+		t.Fatalf("expected ActionNewWindow, got %#v", msg)
+	}
+}
+
+func TestNewWindowButtonDragOffCancels(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrameWithNewWindow(80, 24))
+	f.press(78, 23)
+	f.dragTo(10, 23) // slide onto a tab: must not arm a tab drag
+	f.release(10, 23)
+	select {
+	case msg := <-f.msgs:
+		t.Fatalf("drag off [+] should send nothing, got %#v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestNewWindowButtonReleaseOffCancels(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrameWithNewWindow(80, 24))
+	f.press(78, 23)
+	f.release(10, 23)
+	select {
+	case msg := <-f.msgs:
+		t.Fatalf("release off [+] should send nothing, got %#v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestNewWindowButtonIsNotMoveTarget(t *testing.T) {
+	frame := testFrameWithNewWindow(80, 24)
+	fx := newMouseFixture(t, 80, 24, frame)
+	fx.attach.paneMove = &paneMoveGesture{paneID: 1, anchorX: 5, anchorY: 5, previewing: false, panes: frame.Panes}
+	if got := fx.attach.paneMoveTarget(78, 23); got.window != protocol.MoveTargetNone {
+		t.Fatalf("[+] must never be a move target, got %+v", got)
+	}
+}

@@ -384,24 +384,37 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 		setCell(x, sbY, ' ', bar.fg, bar.bg, 0)
 	}
 	col := 0
-	reserve := 0
+	baseReserve := 0
 	if showClock {
-		reserve = displayPanesClockWidth + 2 // clock plus a small gap
+		baseReserve = displayPanesClockWidth + 2 // clock plus a small gap
 	}
 	const frozenHint = "Frozen · Ctrl-A f to thaw"
 	if frozen {
-		reserve = len([]rune(frozenHint)) + 1
+		baseReserve = len([]rune(frozenHint)) + 1
 	}
-	if badge := fmt.Sprintf("[%s]", s.sessionName()); !frozen && len(badge) > 0 && col < cols-reserve {
+	const newWindowLabel = "[+]"
+	newWindowWidth := len([]rune(newWindowLabel))
+	// Pinned-right [+] button: one gap cell plus the label, kept clear of
+	// the clock/frozen reserve. Tabs truncate first; the button hides when
+	// even it no longer fits.
+	wantNewWindow := cols-baseReserve >= newWindowWidth+1 && cols > 0 && rows > 0
+	tabLimit := cols - baseReserve
+	if wantNewWindow {
+		tabLimit -= newWindowWidth + 1
+	}
+	if tabLimit < 0 {
+		tabLimit = 0
+	}
+	if badge := fmt.Sprintf("[%s]", s.sessionName()); !frozen && len(badge) > 0 && col < tabLimit {
 		badgeRunes := []rune(badge)
-		if col+len(badgeRunes) > cols-reserve {
-			badgeRunes = []rune(fitHelpText(badge, max(0, cols-reserve-col)))
+		if col+len(badgeRunes) > tabLimit {
+			badgeRunes = []rune(fitHelpText(badge, max(0, tabLimit-col)))
 		}
 		for _, r := range badgeRunes {
 			setCell(col, sbY, r, bar.accent, bar.bg, protocol.StyleBold)
 			col++
 		}
-		if col < cols-reserve {
+		if col < tabLimit {
 			col++ // separator gap before window tabs
 		}
 	}
@@ -421,8 +434,8 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 		}
 		label += " "
 		runes := []rune(label)
-		if col+len(runes) > cols-reserve {
-			truncated := string(runes[:max(0, cols-reserve-col)]) + "…"
+		if col+len(runes) > tabLimit {
+			truncated := string(runes[:max(0, tabLimit-col)]) + "…"
 			runes = []rune(truncated)
 		}
 		start := col
@@ -446,19 +459,35 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 		}
 		frame.Tabs = append(frame.Tabs, protocol.Tab{Index: idx, Start: start, End: col, Name: ww.name, Active: isActive, Zoomed: ww.zoomed, Frozen: ww.frozen})
 		col++ // separator gap
-		if col >= cols-reserve {
+		if col >= tabLimit {
 			break
 		}
 	}
 	if frozen {
-		putHelpText(setCell, cols-reserve+1, sbY, reserve-1, frozenHint, bar.accent, bar.bg, protocol.StyleBold)
+		putHelpText(setCell, cols-baseReserve+1, sbY, baseReserve-1, frozenHint, bar.accent, bar.bg, protocol.StyleBold)
 		frame.CursorVisible = false
 	}
 	if mv != nil {
 		drawMovePaneStatusHint(frame, setCell, cols, rows, mv, s, showClock, bar)
 	}
+	if wantNewWindow {
+		buttonEnd := cols - baseReserve
+		buttonStart := buttonEnd - newWindowWidth
+		if buttonStart >= 0 && buttonEnd <= cols {
+			for i, r := range []rune(newWindowLabel) {
+				setCell(buttonStart+i, sbY, r, c.chrome.activeFG, activeColor, protocol.StyleBold)
+			}
+			frame.HasNewWindowButton = true
+			frame.NewWindowStart = buttonStart
+			frame.NewWindowEnd = buttonEnd
+		}
+	}
+	totalReserve := baseReserve
+	if wantNewWindow {
+		totalReserve += newWindowWidth + 1
+	}
 	if c.windowDrag != nil && c.menu == menuNone && !c.confirmOpen && !c.configWarningOpen && !c.displayPanesOpen {
-		if marker, ok := windowDragMarkerX(c.windowDrag.slot, frame.Tabs, cols, reserve); ok {
+		if marker, ok := windowDragMarkerX(c.windowDrag.slot, frame.Tabs, cols, totalReserve); ok {
 			setCell(marker, sbY, '│', activeColor, bar.bg, protocol.StyleBold)
 		}
 	}

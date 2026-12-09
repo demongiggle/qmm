@@ -61,6 +61,8 @@ func (c *compositor) drawConfigWarning(frame *protocol.Frame, setCell helpSetCel
 	frame.Panes = nil
 	frame.Splitters = nil
 	frame.Tabs = nil
+	frame.HasNewWindowButton = false
+	frame.NewWindowStart, frame.NewWindowEnd = 0, 0
 
 	for y := 0; y < max(0, rows-statusRows); y++ {
 		for x := 0; x < cols; x++ {

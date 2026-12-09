@@ -623,3 +623,44 @@ func TestComposePreservesOSC8HyperlinksInLiveAndScrollback(t *testing.T) {
 		t.Errorf("diff cell (0,0) = %+v, want 'X' with https://changed.example", c)
 	}
 }
+
+func TestStatusBarShowsPinnedRightNewWindowButton(t *testing.T) {
+	s := newTestSession()
+	comp := &clientView{}
+	f := comp.compose(s, 80, 24, true)
+	if !f.HasNewWindowButton {
+		t.Fatal("status bar missing [+] new-window button")
+	}
+	if f.NewWindowEnd-f.NewWindowStart != 3 {
+		t.Fatalf("[+] width = %d, want 3", f.NewWindowEnd-f.NewWindowStart)
+	}
+	// Pinned right: with the default clock on, the button sits left of the
+	// clock reserve; without clock it touches the right edge.
+	baseReserve := displayPanesClockWidth + 2
+	if s.opts().showClock() {
+		if want := 80 - baseReserve; f.NewWindowEnd != want {
+			t.Fatalf("[+] end = %d, want %d (pinned left of clock)", f.NewWindowEnd, want)
+		}
+	}
+	for x, want := range map[int]rune{f.NewWindowStart: '[', f.NewWindowStart + 1: '+', f.NewWindowStart + 2: ']'} {
+		if got := cellAt(f, x, 23).Ch; got != want {
+			t.Fatalf("[+] cell %d = %q, want %q", x, got, want)
+		}
+	}
+	// Tabs must end before the [+] gap.
+	for _, tab := range f.Tabs {
+		if tab.End > f.NewWindowStart-1 {
+			t.Fatalf("tab %+v overlaps [+] button at %d", tab, f.NewWindowStart)
+		}
+	}
+}
+
+func TestStatusBarHidesNewWindowButtonWhenNarrow(t *testing.T) {
+	s := newTestSession()
+	comp := &clientView{}
+	f := comp.compose(s, 12, 24, true)
+	// 12 cols minus clock reserve 10 leaves no room for " [+]" (4 cells).
+	if f.HasNewWindowButton {
+		t.Fatalf("[+] should hide on narrow bar, got %+v", f)
+	}
+}
