@@ -92,8 +92,9 @@ key to close it. The menu is local to the attached client.
 `Ctrl-a` `s` to close.
 
 Settings include the theme, status clock, cursor shape (`Block`, `Underline`, or
-`Bar`), cursor blink, pane-number timeout, double-click zoom, keyboard resize
-step, automatic window names, shutdown confirmation, and the copy-selection key.
+`Bar`), cursor blink, pane-number timeout, double-click zoom, close-pane
+confirmation, keyboard resize step, automatic window names, shutdown
+confirmation, and the copy-selection key.
 
 **Theme** selects one of the built-in palettes or **Default (terminal)**. A
 named theme colors every piece of qmm chrome — status and copy bars, borders,
@@ -288,6 +289,13 @@ tab switches windows, double-clicking zooms, and prefix chords such as
 before: click to focus, double-click to zoom.
 
 ## Deliberate shutdown
+
+`Ctrl-a` `x` closes an idle shell pane immediately. When a foreground process is
+detected in the active pane and **Confirm close pane** is on (the default),
+`Ctrl-a` `x` opens a local confirmation modal showing the detected foreground
+process; background or suspended shell jobs are not inspected. If the active
+pane is the last pane in the session and is idle (or **Confirm close pane** is
+off), `Ctrl-a` `x` falls back to the `Ctrl-a` `&` shutdown flow.
 
 Unless **Confirm shutdown** is off, the destructive `Ctrl-a` `&` chord opens a
 modal confirmation before ending qmm's single session. Press `y` or Enter

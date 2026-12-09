@@ -31,7 +31,7 @@ func TestPrefixSOpensCategorizedSettings(t *testing.T) {
 	if !isExactBinding("s") {
 		t.Fatal("prefix s is not registered")
 	}
-	s, c := newHelpServer(80, 24)
+	s, c := newHelpServer(80, 26)
 	fireBinding(s, c, "s")
 	if c.menu != menuSettings {
 		t.Fatal("prefix s did not open settings")
@@ -47,7 +47,7 @@ func TestPrefixSOpensCategorizedSettings(t *testing.T) {
 	for _, want := range []string{
 		"QMM SETTINGS", "Appearance", "Panes", "Layout", "Session",
 		"Theme", "[Default (terminal)]", "Status bar clock", "Cursor shape", "Cursor blink",
-		"Pane number timeout", "Double-click zoom", "Keyboard resize step",
+		"Pane number timeout", "Double-click zoom", "Confirm close pane", "Keyboard resize step",
 		"Automatic window names", "Confirm shutdown", "[On]",
 		"[Block]", "[Off]", "[2s]", "[2 cells]", "Copy mode", "Copy selection key",
 		"[Ctrl-Y]", "r reload", "q/Esc close",
@@ -266,6 +266,19 @@ func TestSettingsValuesAffectBehavior(t *testing.T) {
 		fireBinding(s, c, "&")
 		if !s.shutdownRequested || c.confirmOpen {
 			t.Fatalf("confirm off = shutdown:%v dialog:%v, want true/false", s.shutdownRequested, c.confirmOpen)
+		}
+	})
+
+	t.Run("close pane confirmation", func(t *testing.T) {
+		s, c := newHelpServer(80, 24)
+		s.paneForeground = func(*pane) (string, bool) { return "vim", true }
+		s.sess.opts().setByID(settingConfirmClosePane, 1)
+		fireBinding(s, c, "x")
+		if c.confirmOpen {
+			t.Fatal("confirm_close_pane off unexpectedly opened a confirmation dialog")
+		}
+		if _, ok := s.paneKillDeadlines[s.activeWindow().activePane]; !ok {
+			t.Fatal("confirm_close_pane off did not kill the active pane")
 		}
 	})
 }

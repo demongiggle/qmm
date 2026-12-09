@@ -28,7 +28,7 @@ func (a actionTarget) Split(vertical bool) {
 }
 
 func (a actionTarget) KillPane() {
-	a.s.killActivePane()
+	a.s.requestKillActivePane(a.c)
 }
 
 func (a actionTarget) CycleWindow(delta int) {

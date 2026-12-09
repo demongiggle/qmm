@@ -6,14 +6,20 @@ import (
 	"github.com/demongiggle/qmm/internal/protocol"
 )
 
-// The shutdown prompt takes tmux's prefix+& cue: a destructive close asks
-// for an explicit y/n answer before it runs. qmm has only one session, so
-// confirming ends the whole server rather than just one window.
+// Confirmation modals guard destructive chords: prefix+& shuts down the whole
+// session, and prefix+x closes a pane with a detected foreground process.
 const (
 	confirmTitle    = " SHUTDOWN SESSION "
 	confirmQuestion = "Kill session? (y/n)"
 	confirmDetail   = "All windows and panes will close."
 	confirmHint     = "y/Enter: shut down  n/Esc: cancel"
+
+	confirmPaneTitle        = " CLOSE PANE "
+	confirmPaneQuestion     = "Close pane? (y/n)"
+	confirmPaneDetail       = "Detected foreground process."
+	confirmPaneDetailPrefix = "Detected foreground process: "
+	confirmPaneSettingsHint = "Disable in Settings (Ctrl-a s)"
+	confirmPaneHint         = "y/Enter: close  n/Esc: cancel"
 )
 
 // openShutdownConfirm shows a modal dialog on the client that pressed the
@@ -27,11 +33,31 @@ func (s *Server) openShutdownConfirm(c *clientConn) {
 	c.prefixBuf = nil
 	c.clearRepeat()
 	c.openOverlay(overlayConfirm)
+	c.confirmMode = confirmShutdown
+	c.confirmPaneID = 0
+	c.confirmProcessName = ""
 	c.forceFull = true
 	s.broadcast()
 }
 
-func (s *Server) closeShutdownConfirm(c *clientConn) {
+// openPaneCloseConfirm asks for confirmation before closing a pane whose PTY
+// foreground belongs to a running process rather than an idle shell.
+func (s *Server) openPaneCloseConfirm(c *clientConn, paneID int, procName string) {
+	if c.confirmOpen {
+		return
+	}
+	c.prefixArmed = false
+	c.prefixBuf = nil
+	c.clearRepeat()
+	c.openOverlay(overlayConfirm)
+	c.confirmMode = confirmClosePane
+	c.confirmPaneID = paneID
+	c.confirmProcessName = procName
+	c.forceFull = true
+	s.broadcast()
+}
+
+func (s *Server) closeConfirm(c *clientConn) {
 	if !c.confirmOpen {
 		return
 	}
@@ -41,38 +67,60 @@ func (s *Server) closeShutdownConfirm(c *clientConn) {
 	s.broadcast()
 }
 
+// syncPaneCloseConfirms dismisses any pane-close modal whose target pane has
+// already exited.
+func (s *Server) syncPaneCloseConfirms() {
+	for c := range s.clients {
+		if c.confirmOpen && c.confirmMode == confirmClosePane && s.sess.panes[c.confirmPaneID] == nil {
+			c.closeOverlay(overlayConfirm)
+			c.clearRepeat()
+		}
+	}
+}
+
 // requestShutdown asks the event loop to tear the session down. Teardown is
 // performed centrally by Run, after the current message has been handled.
 func (s *Server) requestShutdown() {
 	s.shutdownRequested = true
 }
 
-// handleShutdownConfirmInput consumes every key while the dialog is open.
-// Yes ends the session; the familiar cancel keys dismiss it. Any other key
-// is swallowed and rings the bell rather than reaching the pane below.
-func (s *Server) handleShutdownConfirmInput(c *clientConn, data []byte) {
+// handleConfirmInput consumes every key while a confirmation dialog is open.
+// Yes performs the pending action; familiar cancel keys dismiss it. Any other
+// key is swallowed with a notice rather than reaching the pane below.
+func (s *Server) handleConfirmInput(c *clientConn, data []byte) {
 	switch string(data) {
 	case "y", "Y", "\r", "\n":
-		if s.blocksInteractiveShutdown(c) {
-			s.closeShutdownConfirm(c)
-			return
+		switch c.confirmMode {
+		case confirmClosePane:
+			paneID := c.confirmPaneID
+			p := s.sess.panes[paneID]
+			w := s.sess.windowWithPane(paneID)
+			if p != nil && (w == nil || !w.frozen) {
+				s.killPane(p)
+			}
+			s.closeConfirm(c)
+		default:
+			if s.blocksInteractiveShutdown(c) {
+				s.closeConfirm(c)
+				return
+			}
+			s.requestShutdown()
 		}
-		s.requestShutdown()
 	case "n", "N", "q", "Q", "\x1b", "\x03":
-		s.closeShutdownConfirm(c)
+		s.closeConfirm(c)
 	default:
 		c.enqueue(protocol.Notice{Text: "qmm: answer y or n"})
 	}
 }
 
-// shutdownConfirmBox centers a compact dialog above the status bar. It stays
-// readable at the smallest supported 40x10 terminal.
-func shutdownConfirmBox(cols, rows int) (x0, y0, x1, y1 int) {
+// confirmBox centers a compact dialog above the status bar. It stays readable
+// at the smallest supported 40x10 terminal.
+func confirmBox(cols, rows, bodyLines int) (x0, y0, x1, y1 int) {
 	w := min(cols-2, 58)
 	if w < 10 {
 		w = cols
 	}
-	h := min(rows-3, 7)
+	h := min(rows-3, bodyLines+4)
 	if h < 3 {
 		h = max(rows-1, 1)
 	}
@@ -86,10 +134,16 @@ func shutdownConfirmBox(cols, rows int) (x0, y0, x1, y1 int) {
 	return x0, y0, x1, y1
 }
 
-// drawShutdownConfirm renders an opaque modal over the composed frame. Pane
-// hit targets and tabs are cleared so mouse input cannot change the session
-// while the confirmation is pending.
-func (c *compositor) drawShutdownConfirm(frame *protocol.Frame, setCell helpSetCell, cols, rows int) {
+type confirmLine struct {
+	text  string
+	fg    int32
+	style uint8
+}
+
+// drawConfirm renders an opaque modal over the composed frame. Pane hit
+// targets and tabs are cleared so mouse input cannot change the session while
+// the confirmation is pending.
+func (c *compositor) drawConfirm(frame *protocol.Frame, setCell helpSetCell, cols, rows int) {
 	frame.CursorVisible = false
 	frame.CursorX, frame.CursorY = 0, 0
 	frame.Panes = nil
@@ -102,7 +156,27 @@ func (c *compositor) drawShutdownConfirm(frame *protocol.Frame, setCell helpSetC
 		}
 	}
 
-	x0, y0, x1, y1 := shutdownConfirmBox(cols, rows)
+	title := confirmTitle
+	lines := []confirmLine{
+		{confirmQuestion, c.chrome.help.fg, protocol.StyleBold},
+		{confirmDetail, c.chrome.help.fg, 0},
+		{confirmHint, c.chrome.help.muted, 0},
+	}
+	if c.confirmMode == confirmClosePane {
+		title = confirmPaneTitle
+		detail := confirmPaneDetail
+		if c.confirmProcessName != "" {
+			detail = confirmPaneDetailPrefix + c.confirmProcessName
+		}
+		lines = []confirmLine{
+			{confirmPaneQuestion, c.chrome.help.fg, protocol.StyleBold},
+			{detail, c.chrome.help.fg, 0},
+			{confirmPaneSettingsHint, c.chrome.help.muted, 0},
+			{confirmPaneHint, c.chrome.help.muted, 0},
+		}
+	}
+
+	x0, y0, x1, y1 := confirmBox(cols, rows, len(lines))
 	for y := y0; y <= y1; y++ {
 		for x := x0; x <= x1; x++ {
 			setCell(x, y, ' ', c.chrome.help.fg, c.chrome.help.panelBG, 0)
@@ -110,21 +184,10 @@ func (c *compositor) drawShutdownConfirm(frame *protocol.Frame, setCell helpSetC
 	}
 	drawConfirmFrame(setCell, x0, y0, x1, y1, c.chrome.help.panelBG, c.chrome.tooSmall)
 	titleWidth := max(0, x1-x0-3)
-	putHelpText(setCell, x0+2, y0, titleWidth, confirmTitle, c.chrome.tooSmall, c.chrome.help.panelBG, protocol.StyleBold)
+	putHelpText(setCell, x0+2, y0, titleWidth, title, c.chrome.tooSmall, c.chrome.help.panelBG, protocol.StyleBold)
 
-	lines := []struct {
-		text  string
-		fg    int32
-		style uint8
-	}{
-		{confirmQuestion, c.chrome.help.fg, protocol.StyleBold},
-		{confirmDetail, c.chrome.help.fg, 0},
-		{confirmHint, c.chrome.help.muted, 0},
-	}
-	bodyY := y0 + 2
-	if y1-y0 < 6 {
-		bodyY = y0 + 1
-	}
+	innerH := max(0, y1-y0-1)
+	bodyY := y0 + 1 + max(0, (innerH-len(lines))/2)
 	for i, line := range lines {
 		y := bodyY + i
 		if y >= y1 {
@@ -152,6 +215,7 @@ func drawConfirmFrame(setCell helpSetCell, x0, y0, x1, y1 int, panelBG, border i
 
 func putConfirmLine(setCell helpSetCell, x0, x1, y int, text string, fg int32, style uint8, panelBG int32) {
 	width := max(0, x1-x0-3)
+	text = fitHelpText(text, width)
 	textWidth := uniseg.StringWidth(text)
 	offset := min(width, max(0, (width-textWidth)/2))
 	putHelpText(setCell, x0+2+offset, y, width-offset, text, fg, panelBG, style)

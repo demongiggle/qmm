@@ -68,7 +68,7 @@ func (c *compositor) drawConfigWarning(frame *protocol.Frame, setCell helpSetCel
 		}
 	}
 
-	x0, y0, x1, y1 := shutdownConfirmBox(cols, rows)
+	x0, y0, x1, y1 := confirmBox(cols, rows, 3)
 	for y := y0; y <= y1; y++ {
 		for x := x0; x <= x1; x++ {
 			setCell(x, y, ' ', c.chrome.help.fg, c.chrome.help.panelBG, 0)

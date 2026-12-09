@@ -24,8 +24,11 @@ type clientView struct {
 	// only this client's insertion marker moves.
 	windowDrag *windowTabDrag
 
-	// Shutdown confirmation is local to the client that pressed prefix+&.
-	confirmOpen bool
+	// Confirmation modals are local to the client that pressed prefix+& or prefix+x.
+	confirmOpen        bool
+	confirmMode        confirmKind
+	confirmPaneID      int
+	confirmProcessName string
 
 	// prefix+[ opens copy mode: a per-client, vim-keyed view of the active
 	// pane's scrollback with an optional selection.
@@ -54,6 +57,13 @@ type clientView struct {
 	windowGotoInput    string
 	windowGotoDeadline time.Time
 }
+
+type confirmKind uint8
+
+const (
+	confirmShutdown confirmKind = iota
+	confirmClosePane
+)
 
 type overlayKind uint8
 

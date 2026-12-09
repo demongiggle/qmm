@@ -196,7 +196,7 @@ func TestThemeAppliesToOverlaysAndCopyMode(t *testing.T) {
 	}
 
 	confirm := (&clientView{confirmOpen: true}).compose(s.sess, 80, 24, true)
-	x0, y0, _, _ = shutdownConfirmBox(80, 24)
+	x0, y0, _, _ = confirmBox(80, 24, 3)
 	if got, want := cellAt(confirm, x0+1, y0).BG, ch.help.panelBG; got != want {
 		t.Errorf("confirm panel BG = %#x, want %#x", got, want)
 	}

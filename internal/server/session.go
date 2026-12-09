@@ -10,9 +10,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 
 	"github.com/demongiggle/qmm/internal/layout"
 	"github.com/demongiggle/qmm/internal/theme"
@@ -116,13 +116,7 @@ func fgInfo(p *pane) (name, cwd string) {
 }
 
 func tcgetpgrp(fd uintptr) (int, error) {
-	pgid := 0
-	const tcgetpgrp = 0x540f // Linux ioctl TCGETPGRP
-	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, tcgetpgrp, uintptr(unsafe.Pointer(&pgid)))
-	if errno != 0 {
-		return 0, errno
-	}
-	return pgid, nil
+	return unix.IoctlGetInt(int(fd), unix.TIOCGPGRP)
 }
 
 // spawnPane starts a shell for a new pane with the given working directory.
@@ -290,6 +284,62 @@ func isShellArgv(argv []string) bool {
 	}
 	// qmm starts login shells with a single -l/--login/interactive flag. A
 	// shell running a script or -c command is a real command worth restoring.
+	if len(argv) == 2 {
+		switch argv[1] {
+		case "-l", "--login", "-i", "--interactive":
+			return true
+		}
+	}
+	return false
+}
+
+// paneForegroundProcess reports whether a foreground process other than the
+// pane's idle login shell currently owns the PTY, along with its best-effort
+// process name. It checks only the PTY foreground process group (TIOCGPGRP),
+// not background or suspended shell jobs.
+func paneForegroundProcess(p *pane) (name string, busy bool) {
+	if p == nil || p.ptmx == nil || p.cmd == nil || p.cmd.Process == nil {
+		return "", false
+	}
+	pgid, err := tcgetpgrp(p.ptmx.Fd())
+	if err != nil || pgid <= 0 {
+		return "", false
+	}
+	var argv []string
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pgid)); err == nil {
+		argv = splitProcCmdline(b)
+	}
+	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pgid)); err == nil {
+		name = strings.TrimSpace(string(b))
+	}
+	if name == "" && len(argv) > 0 {
+		name = strings.TrimPrefix(filepath.Base(argv[0]), "-")
+	}
+	if pgid != p.cmd.Process.Pid {
+		return name, true
+	}
+	// Same PID as the root shell: idle unless the shell exec'd into a
+	// non-shell command (best-effort via /proc on Linux).
+	if len(argv) > 0 && !isShellArgv(argv) && !matchesPaneShell(p, argv) {
+		return name, true
+	}
+	return "", false
+}
+
+// matchesPaneShell recognizes an idle invocation of the pane's own login shell
+// even when $SHELL is not listed in shellBases.
+func matchesPaneShell(p *pane, argv []string) bool {
+	if p == nil || p.cmd == nil || len(argv) == 0 {
+		return false
+	}
+	shellBase := strings.TrimPrefix(filepath.Base(p.cmd.Path), "-")
+	argBase := strings.TrimPrefix(filepath.Base(argv[0]), "-")
+	if shellBase == "" || argBase != shellBase {
+		return false
+	}
+	if len(argv) == 1 {
+		return true
+	}
 	if len(argv) == 2 {
 		switch argv[1] {
 		case "-l", "--login", "-i", "--interactive":

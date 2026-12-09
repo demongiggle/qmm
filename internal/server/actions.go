@@ -166,12 +166,7 @@ func (s *Server) splitActive(dir layout.Direction) {
 	s.broadcast()
 }
 
-func (s *Server) killActivePane() {
-	w := s.activeWindow()
-	if w == nil {
-		return
-	}
-	p := s.sess.panes[w.activePane]
+func (s *Server) killPane(p *pane) {
 	if p == nil {
 		return
 	}
@@ -181,6 +176,55 @@ func (s *Server) killActivePane() {
 		s.paneKillDeadlines = make(map[int]time.Time)
 	}
 	s.paneKillDeadlines[p.id] = time.Now().Add(2 * time.Second)
+}
+
+func (s *Server) inspectPaneForeground(p *pane) (string, bool) {
+	if s.paneForeground != nil {
+		return s.paneForeground(p)
+	}
+	return paneForegroundProcess(p)
+}
+
+func (s *Server) isLastPane(paneID int) bool {
+	if s.sess == nil || len(s.sess.windows.ordered) != 1 {
+		return false
+	}
+	w := s.sess.windows.ordered[0]
+	return w != nil && w.tree != nil && w.tree.Len() == 1 && w.tree.Has(paneID)
+}
+
+func (s *Server) requestInteractiveShutdown(c *clientConn) {
+	if s.blocksInteractiveShutdown(c) {
+		return
+	}
+	if s.sess != nil && !s.sess.opts().confirmShutdown() {
+		s.requestShutdown()
+		return
+	}
+	s.openShutdownConfirm(c)
+}
+
+func (s *Server) requestKillActivePane(c *clientConn) {
+	w := s.activeWindow()
+	if w == nil {
+		return
+	}
+	p := s.sess.panes[w.activePane]
+	if p == nil {
+		return
+	}
+	procName, busy := s.inspectPaneForeground(p)
+	if busy && (s.sess == nil || s.sess.opts().confirmClosePane()) {
+		if c != nil {
+			s.openPaneCloseConfirm(c, p.id, procName)
+			return
+		}
+	}
+	if s.isLastPane(p.id) && c != nil {
+		s.requestInteractiveShutdown(c)
+		return
+	}
+	s.killPane(p)
 }
 
 func (s *Server) expirePaneKills(now time.Time) {
@@ -319,20 +363,11 @@ var prefixBindings = []prefixBinding{
 	prefixBind("p", func(s *Server, c *clientConn) { s.cycleWindow(-1) }),
 	// tmux-style last-window: toggle back to the previously active window.
 	prefixBind("l", func(s *Server, c *clientConn) { s.lastWindow() }),
-	prefixBind("x", func(s *Server, c *clientConn) { s.killActivePane() }),
+	prefixBind("x", func(s *Server, c *clientConn) { s.requestKillActivePane(c) }),
 	// tmux uses prefix+& for a confirmed destructive close. qmm has one
 	// session, so the chord normally asks before shutting down the whole
 	// server; the settings page can turn that confirmation off.
-	prefixBind("&", func(s *Server, c *clientConn) {
-		if s.blocksInteractiveShutdown(c) {
-			return
-		}
-		if s.sess != nil && !s.sess.opts().confirmShutdown() {
-			s.requestShutdown()
-			return
-		}
-		s.openShutdownConfirm(c)
-	}),
+	prefixBind("&", func(s *Server, c *clientConn) { s.requestInteractiveShutdown(c) }),
 	prefixBind("o", func(s *Server, c *clientConn) { s.cyclePane() }),
 	// Move the active pane to another window with live target preview.
 	prefixBind("m", func(s *Server, c *clientConn) { s.openMovePane(c) }),

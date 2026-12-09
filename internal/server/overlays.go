@@ -69,11 +69,16 @@ func init() {
 			kind:   overlayConfirm,
 			active: func(v *clientView) bool { return v.confirmOpen },
 			enter:  func(v *clientView) { v.confirmOpen = true },
-			leave:  func(v *clientView) { v.confirmOpen = false },
-			key:    (*Server).handleShutdownConfirmInput,
-			panel:  true,
+			leave: func(v *clientView) {
+				v.confirmOpen = false
+				v.confirmMode = confirmShutdown
+				v.confirmPaneID = 0
+				v.confirmProcessName = ""
+			},
+			key:   (*Server).handleConfirmInput,
+			panel: true,
 			draw: func(f overlayFrame) {
-				f.view.drawShutdownConfirm(f.frame, f.canvas.set, f.frame.Cols, f.frame.Rows)
+				f.view.drawConfirm(f.frame, f.canvas.set, f.frame.Cols, f.frame.Rows)
 			},
 		},
 		menuOverlay(menuHelp, (*Server).handleHelpInput, (*Server).closeHelp, (*Server).scrollHelpOverlay, func(f overlayFrame) {

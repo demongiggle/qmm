@@ -84,6 +84,7 @@ type Server struct {
 
 	needFull          bool
 	paneKillDeadlines map[int]time.Time
+	paneForeground    func(*pane) (string, bool)
 
 	// Copying replaces the list so open pickers can keep their own snapshot.
 	pasteHistory []string // newest first, shared by all clients of this session
@@ -342,6 +343,7 @@ func (s *Server) broadcast() {
 	// moves it with that pane or closes it when the pane is gone.
 	s.syncCopyModes()
 	s.syncPaneMoves()
+	s.syncPaneCloseConfirms()
 	// A selection pins the pane viewport it was started on. If the layout
 	// moved the pane (split, zoom, window switch, pane exit), the snapshot is
 	// stale: drop it rather than draw it over the wrong rectangle.

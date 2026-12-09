@@ -49,7 +49,7 @@ func TestLoadConfigCreatesDefaultsAndRoundTrips(t *testing.T) {
 	}
 	for _, key := range []string{
 		"theme", "status_bar_clock", "cursor_shape", "cursor_blink",
-		"pane_number_timeout", "double_click_zoom", "keyboard_resize_step",
+		"pane_number_timeout", "double_click_zoom", "confirm_close_pane", "keyboard_resize_step",
 		"automatic_window_names", "confirm_shutdown", "copy_key",
 	} {
 		if !strings.Contains(string(raw), key) {
@@ -81,7 +81,7 @@ func TestSettingsConfigFixture(t *testing.T) {
 	fixture := filepath.Join("testdata", "settings.toml")
 	want := map[settingID]string{
 		settingTheme: "dracula", settingStatusClock: "off", settingCursorShape: "bar", settingCursorBlink: "on",
-		settingPaneNumberTime: "5s", settingDoubleClickZoom: "off", settingResizeStep: "4",
+		settingPaneNumberTime: "5s", settingDoubleClickZoom: "off", settingConfirmClosePane: "off", settingResizeStep: "4",
 		settingAutoNameWindows: "off", settingConfirmShutdown: "off",
 		settingCopyKey: "ctrl-insert",
 	}

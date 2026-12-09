@@ -21,16 +21,17 @@ const (
 type settingID string
 
 const (
-	settingTheme           settingID = "theme"
-	settingStatusClock     settingID = "status_clock"
-	settingCursorShape     settingID = "cursor_shape"
-	settingCursorBlink     settingID = "cursor_blink"
-	settingPaneNumberTime  settingID = "pane_number_time"
-	settingDoubleClickZoom settingID = "double_click_zoom"
-	settingResizeStep      settingID = "resize_step"
-	settingAutoNameWindows settingID = "auto_name_windows"
-	settingConfirmShutdown settingID = "confirm_shutdown"
-	settingCopyKey         settingID = "copy_key"
+	settingTheme            settingID = "theme"
+	settingStatusClock      settingID = "status_clock"
+	settingCursorShape      settingID = "cursor_shape"
+	settingCursorBlink      settingID = "cursor_blink"
+	settingPaneNumberTime   settingID = "pane_number_time"
+	settingDoubleClickZoom  settingID = "double_click_zoom"
+	settingConfirmClosePane settingID = "confirm_close_pane"
+	settingResizeStep       settingID = "resize_step"
+	settingAutoNameWindows  settingID = "auto_name_windows"
+	settingConfirmShutdown  settingID = "confirm_shutdown"
+	settingCopyKey          settingID = "copy_key"
 )
 
 var (
@@ -126,6 +127,7 @@ var settingsSections = []settingsSection{
 		Options: []settingDef{
 			{ID: settingPaneNumberTime, TOMLKey: "pane_number_timeout", Label: "Pane number timeout", Values: paneTimeoutValues, Default: 0},
 			{ID: settingDoubleClickZoom, TOMLKey: "double_click_zoom", Label: "Double-click zoom", Values: onOffValues, Default: 0},
+			{ID: settingConfirmClosePane, TOMLKey: "confirm_close_pane", Label: "Confirm close pane", Values: onOffValues, Default: 0},
 		},
 	},
 	{
@@ -328,6 +330,10 @@ func (st *settingsState) paneNumberTimeoutDuration() time.Duration {
 
 func (st *settingsState) doubleClickZoom() bool {
 	return st.boolSetting(settingDoubleClickZoom, true)
+}
+
+func (st *settingsState) confirmClosePane() bool {
+	return st.boolSetting(settingConfirmClosePane, true)
 }
 
 func (st *settingsState) resizeStepCells() int {
