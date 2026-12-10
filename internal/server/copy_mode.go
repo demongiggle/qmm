@@ -554,7 +554,7 @@ func (s *Server) pasteClipboard(c *clientConn) {
 		c.enqueue(protocol.Notice{Text: emptyPasteNotice})
 		return
 	}
-	s.writeRaw(c, []byte(s.pasteHistory[0]))
+	s.writePanePaste(c, []byte(s.pasteHistory[0]))
 }
 
 // normalizeCopyKey folds xterm modifier variants of the arrow/Home/End keys

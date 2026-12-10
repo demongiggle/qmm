@@ -38,6 +38,8 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 		s.handleInput(c, msg.Data)
 	case protocol.KeyEvent:
 		s.handleKeyEvent(c, msg)
+	case protocol.Paste:
+		s.handlePaste(c, msg.Data)
 	case protocol.Resize:
 		cols, rows := msg.Cols, msg.Rows
 		if cols < 1 {
@@ -428,6 +430,73 @@ func (s *Server) writeRaw(c *clientConn, data []byte) {
 		return
 	}
 	_, _ = p.ptmx.Write(data)
+}
+
+var (
+	bracketedPasteStart = []byte("\x1b[200~")
+	bracketedPasteEnd   = []byte("\x1b[201~")
+)
+
+// normalizePasteNewlines collapses CRLF and LF line endings in pasted data to
+// a single CR so Windows clipboards never produce duplicate newlines on the
+// pane's PTY.
+func normalizePasteNewlines(data []byte) []byte {
+	if !bytes.ContainsAny(data, "\r\n") {
+		return data
+	}
+	out := make([]byte, 0, len(data))
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '\r':
+			out = append(out, '\r')
+			if i+1 < len(data) && data[i+1] == '\n' {
+				i++
+			}
+		case '\n':
+			out = append(out, '\r')
+		default:
+			out = append(out, data[i])
+		}
+	}
+	return out
+}
+
+// sanitizeBracketedPaste removes embedded bracketed-paste delimiters so pasted
+// bytes cannot break out of the DEC mode 2004 envelope.
+func sanitizeBracketedPaste(data []byte) []byte {
+	if !bytes.Contains(data, bracketedPasteStart) && !bytes.Contains(data, bracketedPasteEnd) {
+		return data
+	}
+	clean := bytes.ReplaceAll(data, bracketedPasteStart, nil)
+	return bytes.ReplaceAll(clean, bracketedPasteEnd, nil)
+}
+
+// writePanePaste writes pasted bytes to the active pane, wrapping them in
+// DEC mode 2004 bracketed-paste escapes when the pane has requested them.
+func (s *Server) writePanePaste(c *clientConn, data []byte) {
+	if len(data) == 0 || s.activeWindowFrozen() || s.sess == nil {
+		return
+	}
+	p := s.sess.activePane()
+	if p == nil || p.ptmx == nil {
+		return
+	}
+	bracketed := false
+	if p.vt != nil {
+		p.vt.Lock()
+		bracketed = p.vt.Mode()&vt10x.ModeBracketedPaste != 0
+		p.vt.Unlock()
+	}
+	if !bracketed {
+		_, _ = p.ptmx.Write(data)
+		return
+	}
+	clean := sanitizeBracketedPaste(normalizePasteNewlines(data))
+	out := make([]byte, 0, len(bracketedPasteStart)+len(clean)+len(bracketedPasteEnd))
+	out = append(out, bracketedPasteStart...)
+	out = append(out, clean...)
+	out = append(out, bracketedPasteEnd...)
+	_, _ = p.ptmx.Write(out)
 }
 
 // paneTerminalMode returns the active pane's tracked VT input modes under a

@@ -67,6 +67,14 @@ type Input struct {
 	Data []byte
 }
 
+// Paste carries pasted bytes from a host-terminal bracketed paste so the
+// server can deliver them directly without triggering prefix or overlay
+// shortcuts and wrap them in DEC mode 2004 brackets when the active pane
+// requests bracketed paste.
+type Paste struct {
+	Data []byte
+}
+
 // Resize is sent when the client terminal changes size.
 type Resize struct {
 	Cols int

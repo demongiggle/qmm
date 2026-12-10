@@ -213,6 +213,40 @@ func TestKeyEventRequiresCapability(t *testing.T) {
 	}
 }
 
+func TestPasteRequiresCapability(t *testing.T) {
+	msg := Paste{Data: []byte("one\rtwo")}
+
+	var wire bytes.Buffer
+	plain := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+	if err := plain.Send(msg); err == nil {
+		t.Fatal("Send(Paste) succeeded without CapPaste")
+	}
+
+	hello := ClientHello(Hello{Term: "xterm-256color", Cols: 80, Rows: 24})
+	welcome := Negotiate(hello)
+	caps, err := hello.AcceptWelcome(welcome)
+	if err != nil {
+		t.Fatalf("AcceptWelcome: %v", err)
+	}
+	if caps&CapPaste == 0 {
+		t.Fatalf("negotiated capabilities = %#x, missing CapPaste", caps)
+	}
+
+	wire.Reset()
+	capable := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+	capable.SetCapabilities(caps)
+	if err := capable.Send(msg); err != nil {
+		t.Fatalf("Send(Paste): %v", err)
+	}
+	got, err := capable.Recv()
+	if err != nil {
+		t.Fatalf("Recv(Paste): %v", err)
+	}
+	if !reflect.DeepEqual(got, msg) {
+		t.Fatalf("decoded Paste = %#v, want %#v", got, msg)
+	}
+}
+
 type mismatchError struct {
 	got, want interface{}
 }

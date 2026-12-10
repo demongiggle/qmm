@@ -4,6 +4,10 @@ package protocol
 // pre-encoded terminal byte sequences in Input.
 const CapKeyEvent Capabilities = 1 << 0
 
+// CapPaste advertises support for Paste messages carrying bracketed paste
+// payloads from the client.
+const CapPaste Capabilities = 1 << 1
+
 // KeyMod is a bitmask of keyboard modifiers attached to a KeyEvent.
 type KeyMod uint8
 

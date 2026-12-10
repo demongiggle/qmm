@@ -59,6 +59,32 @@ func (s *Server) handleKeyEvent(c *clientConn, ev protocol.KeyEvent) {
 	s.handlePaneKeyEvent(c, ev)
 }
 
+func (s *Server) handlePaste(c *clientConn, data []byte) {
+	if len(data) == 0 {
+		return
+	}
+	for _, overlay := range overlays {
+		if !overlay.active(&c.clientView) {
+			continue
+		}
+		if overlay.expire != nil && overlay.expire(s, c) {
+			continue
+		}
+		if overlay.key != nil {
+			// Swallow pastes while a modal overlay owns keyboard input so
+			// pasted text cannot leak into hidden panes or confirm dialogs.
+			return
+		}
+	}
+	if c.windowGotoOpen {
+		s.commitWindowGoto(c)
+	}
+	c.prefixArmed = false
+	c.prefixBuf = nil
+	c.clearRepeat()
+	s.writePanePaste(c, normalizePasteNewlines(data))
+}
+
 func (s *Server) scrollHelpOverlay(c *clientConn, delta int) bool {
 	_, maxTop := helpScrollMetrics(s.cols, s.rows)
 	s.helpScroll(c, delta, maxTop)

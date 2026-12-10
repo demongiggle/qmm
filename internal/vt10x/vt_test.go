@@ -479,3 +479,22 @@ func TestWideCharWrapAndZeroWidthCombining(t *testing.T) {
 		t.Fatalf("row after combining mark = %q, want ex", got)
 	}
 }
+
+func TestBracketedPasteMode(t *testing.T) {
+	term := New(WithSize(10, 2))
+	if term.Mode()&ModeBracketedPaste != 0 {
+		t.Fatal("bracketed paste mode should be off initially")
+	}
+	_, _ = term.Write([]byte("\x1b[?2004h"))
+	if term.Mode()&ModeBracketedPaste == 0 {
+		t.Fatal("CSI ?2004h should enable ModeBracketedPaste")
+	}
+	_, _ = term.Write([]byte("\x1b[?2004l"))
+	if term.Mode()&ModeBracketedPaste != 0 {
+		t.Fatal("CSI ?2004l should disable ModeBracketedPaste")
+	}
+	_, _ = term.Write([]byte("\x1b[?2004h\x1bc"))
+	if term.Mode()&ModeBracketedPaste != 0 {
+		t.Fatal("RIS should clear ModeBracketedPaste")
+	}
+}

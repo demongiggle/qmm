@@ -11,7 +11,6 @@ import (
 	"github.com/gdamore/tcell/v2"
 
 	"github.com/demongiggle/qmm/internal/protocol"
-	"github.com/demongiggle/qmm/internal/termkeys"
 )
 
 // debugLog, when QMM_DEBUG_LOG is set, appends a line per event/byte for
@@ -64,11 +63,10 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 		return nil, fmt.Errorf("qmm: init screen: %w", err)
 	}
 	screen.EnableMouse()
+	screen.EnablePaste()
 	// Hide the host cursor until the first frame supplies a pane cursor
 	// position. applyFrame and blinkCaret own its shape and visibility.
 	screen.HideCursor()
-	// Note: no EnablePaste. Pasted bytes arrive as ordinary key input and are
-	// forwarded to the pane, matching how tcell delivers them unencoded.
 	screen.Clear()
 	screen.Show()
 
@@ -157,18 +155,12 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 				c.cols, c.rows = ev.Size()
 				screen.Sync()
 				_ = c.codec.Send(protocol.Resize{Cols: c.cols, Rows: c.rows})
+			case *tcell.EventPaste:
+				debugLog("paste: start=%v end=%v", ev.Start(), ev.End())
+				c.handlePaste(ev)
 			case *tcell.EventKey:
 				debugLog("key: key=%v rune=%q mods=%v", ev.Key(), ev.Rune(), ev.Modifiers())
-				if ke, ok := keyEventFromTcell(ev); ok {
-					c.cancelPaneMove()
-					if c.codec.Capabilities()&protocol.CapKeyEvent != 0 {
-						debugLog("send KeyEvent: %+v", ke)
-						_ = c.codec.Send(ke)
-					} else if b := termkeys.EncodeWire(ke); len(b) > 0 {
-						debugLog("send Input: % x", b)
-						_ = c.codec.Send(protocol.Input{Data: b})
-					}
-				}
+				c.handleKey(ev)
 			case *tcell.EventMouse:
 				debugLog("mouse: %v", ev)
 				c.handleMouse(ev)

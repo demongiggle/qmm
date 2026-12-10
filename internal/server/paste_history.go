@@ -38,7 +38,7 @@ func (s *Server) handlePasteHistoryInput(c *clientConn, data []byte) {
 	case isHelpNav(seq, "B", "j"):
 		cursor++
 	case seq == "\r", seq == "\n":
-		s.writeRaw(c, []byte(c.pasteEntries[cursor]))
+		s.writePanePaste(c, []byte(c.pasteEntries[cursor]))
 		s.closePasteHistory(c)
 		return
 	case seq == "\x1b", seq == "\x03", seq == "q":

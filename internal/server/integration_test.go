@@ -1116,3 +1116,75 @@ func TestLargeTerminalPasteIntoSinglePane(t *testing.T) {
 	send(`printf 'STILL-%s\n' ATTACHED` + "\r")
 	waitForText("STILL-ATTACHED")
 }
+
+func TestBracketedPasteCRLFDoesNotDoubleNewlinesIntegration(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("SHELL", "/bin/sh")
+	config := filepath.Join(dir, "config.toml")
+	t.Setenv("QMM_CONFIG", config)
+	output := filepath.Join(dir, "pasted.txt")
+	t.Setenv("QMM_TEST_OUTPUT", output)
+	sock, stopped := startConfigServer(t, config)
+
+	conn, err := net.DialTimeout("unix", sock, 2*time.Second)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	codec := protocol.NewCodec(conn)
+	hello := protocol.ClientHello(protocol.Hello{Term: "xterm-256color", Cols: 80, Rows: 24})
+	if err := codec.Send(hello); err != nil {
+		t.Fatalf("hello: %v", err)
+	}
+	c := &testClient{t: t, conn: conn, codec: codec}
+	defer shutdownConfigServer(t, c, stopped)
+
+	welcome, ok := c.recv().(protocol.Welcome)
+	if !ok {
+		t.Fatal("expected Welcome")
+	}
+	caps, err := hello.AcceptWelcome(welcome)
+	if err != nil {
+		t.Fatalf("AcceptWelcome: %v", err)
+	}
+	if caps&protocol.CapPaste == 0 {
+		t.Fatalf("capabilities = %#x, missing CapPaste", caps)
+	}
+	codec.SetCapabilities(caps)
+
+	var screen screenState
+	waitForText := func(marker string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if strings.Contains(screen.apply(c.recvFrame()), marker) {
+				return
+			}
+		}
+		t.Fatalf("timed out waiting for %q", marker)
+	}
+
+	if err := c.codec.Send(protocol.Input{Data: []byte(`printf 'PASTE-%s\n' READY; cat > "$QMM_TEST_OUTPUT"; printf 'PASTE-%s\n' SAVED` + "\r")}); err != nil {
+		t.Fatal(err)
+	}
+	waitForText("PASTE-READY")
+
+	// Paste CRLF lines (including an intentional blank line) and verify cat
+	// receives exact LF line breaks without doubling newlines.
+	if err := c.codec.Send(protocol.Paste{Data: []byte("first\r\nsecond\r\n\r\nthird\r\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.codec.Send(protocol.Input{Data: []byte("\x04")}); err != nil {
+		t.Fatal(err)
+	}
+	waitForText("PASTE-SAVED")
+
+	got, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "first\nsecond\n\nthird\n"
+	if string(got) != want {
+		t.Fatalf("pasted file = %q, want %q", string(got), want)
+	}
+}

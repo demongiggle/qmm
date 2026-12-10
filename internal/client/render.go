@@ -104,6 +104,7 @@ type attach struct {
 
 	secondaryDown bool
 	paneMove      *paneMoveGesture
+	paste         pasteBuffer
 
 	pendingClick paneClick
 	lastClick    paneClick
