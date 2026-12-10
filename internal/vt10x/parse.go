@@ -41,7 +41,7 @@ func (t *State) parse(c rune) {
 		}
 		if t.mode&ModeWrap != 0 {
 			t.clear(t.cur.X, t.cur.Y, t.cur.X, t.cur.Y)
-			t.lines[t.cur.Y][t.cols-1].Mode |= attrWrap
+			t.lines[t.cur.Y][t.cols-1].Mode |= attrWrap | attrWrapPad
 			t.newline(true)
 		} else {
 			t.moveTo(t.cols-2, t.cur.Y)

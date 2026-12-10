@@ -105,32 +105,36 @@ func TestPaneOutputShrinkAndGrowKeepsVisibleTailAndExistingHistory(t *testing.T)
 	lastRow := strings.Repeat("x", 40)
 	lines = append(lines, lastRow+"cropped")
 	output(strings.Join(lines, "\r\n"))
-	requireFrameRow(t, behaviorFrame(t, c), 0, "main-02")
-	requireFrameRow(t, behaviorFrame(t, c), 12, lastRow+"cropped")
+	orig := behaviorFrame(t, c)
+	requireFrameRow(t, orig, 0, "main-02")
+	requireFrameRow(t, orig, 12, lastRow+"cropped")
 
+	// Shrinking wraps the 47-char tail onto two rows and pushes overflow rows
+	// into scrollback instead of discarding them.
 	s.handleClientMessage(clientMsg{c, protocol.Resize{Cols: 40, Rows: 10}})
 	small := behaviorFrame(t, c)
-	requireFrameRow(t, small, 0, "main-06")
-	requireFrameRow(t, small, 8, lastRow)
-	if small.CursorX != 39 || small.CursorY != 8 || !small.CursorVisible {
+	requireFrameRow(t, small, 0, "main-07")
+	requireFrameRow(t, small, 7, lastRow)
+	requireFrameRow(t, small, 8, "cropped")
+	if small.CursorX != 7 || small.CursorY != 8 || !small.CursorVisible {
 		t.Fatalf("cursor after shrink = (%d,%d), visible=%t", small.CursorX, small.CursorY, small.CursorVisible)
 	}
+
+	// Growing back unwraps the tail and pulls overflowed rows back from scrollback.
 	s.handleClientMessage(clientMsg{c, protocol.Resize{Cols: 52, Rows: 14}})
 	grown := behaviorFrame(t, c)
-	requireFrameRow(t, grown, 0, "main-06")
-	requireFrameRow(t, grown, 8, lastRow)
-	requireFrameRow(t, grown, 9, "")
-	requireFrameRow(t, grown, 12, "")
-	if grown.CursorX != small.CursorX || grown.CursorY != small.CursorY {
-		t.Error("growing the pane moved the cursor")
+	requireFrameRow(t, grown, 0, "main-02")
+	requireFrameRow(t, grown, 12, lastRow+"cropped")
+	if grown.CursorX != orig.CursorX || grown.CursorY != orig.CursorY {
+		t.Fatalf("cursor after grow = (%d,%d), want (%d,%d)", grown.CursorX, grown.CursorY, orig.CursorX, orig.CursorY)
 	}
 
 	sendBehaviorInput(s, c, "\x01[", "g", "g")
 	frame := behaviorFrame(t, c)
 	requireFrameRow(t, frame, 0, "main-01")
-	requireFrameRow(t, frame, 1, "main-06")
+	requireFrameRow(t, frame, 1, "main-02")
 	if !strings.Contains(frameText(frame), "line 1/14") {
-		t.Error("resize created new scrollback entries for the clipped rows")
+		t.Fatalf("copy buffer should retain all 14 lines:\n%s", frameText(frame))
 	}
 }
 
@@ -166,22 +170,23 @@ func TestPaneOutputResizesWhileAlternateScreenIsActive(t *testing.T) {
 
 			output("\x1b[?" + mode.decMode + "l")
 			restored := behaviorFrame(t, c)
-			requireFrameRow(t, restored, 0, "main-02")
-			requireFrameRow(t, restored, 8, "main-10")
-			requireFrameRow(t, restored, 9, "")
-			wantCursor := alt
+			requireFrameRow(t, restored, 0, "main-03")
+			requireFrameRow(t, restored, 8, "main-11")
+			requireFrameRow(t, restored, 11, "main-14")
+			wantX, wantY := alt.CursorX, alt.CursorY
 			if mode.savesCursor {
-				wantCursor = main
+				// main-04 moved up one row when the 13-row main screen resized to 12 rows.
+				wantX, wantY = main.CursorX, main.CursorY-1
 			}
-			if restored.CursorX != wantCursor.CursorX || restored.CursorY != wantCursor.CursorY {
-				t.Errorf("cursor after leaving mode %s = (%d,%d), want (%d,%d)", mode.decMode, restored.CursorX, restored.CursorY, wantCursor.CursorX, wantCursor.CursorY)
+			if restored.CursorX != wantX || restored.CursorY != wantY {
+				t.Errorf("cursor after leaving mode %s = (%d,%d), want (%d,%d)", mode.decMode, restored.CursorX, restored.CursorY, wantX, wantY)
 			}
 
 			sendBehaviorInput(s, c, "\x01[", "g", "g")
 			buffer := behaviorFrame(t, c)
 			requireFrameRow(t, buffer, 0, "main-01")
 			requireFrameRow(t, buffer, 1, "main-02")
-			if text := frameText(buffer); !strings.Contains(text, "line 1/13") || strings.Contains(text, "alt-") {
+			if text := frameText(buffer); !strings.Contains(text, "line 1/14") || strings.Contains(text, "alt-") {
 				t.Fatalf("alternate screen affected normal scrollback:\n%s", text)
 			}
 		})
@@ -299,7 +304,8 @@ func TestPaneHistoryFirstScrollAfterShrink(t *testing.T) {
 	requireFrameRow(t, behaviorFrame(t, c), 0, "main-07")
 	sendBehaviorInput(s, c, "\x01[", "g", "g")
 	requireFrameRow(t, behaviorFrame(t, c), 0, "main-01")
-	requireFrameRow(t, behaviorFrame(t, c), 1, "main-06")
+	requireFrameRow(t, behaviorFrame(t, c), 1, "main-02")
+	requireFrameRow(t, behaviorFrame(t, c), 5, "main-06")
 }
 
 func TestPaneHistoryBoldColorAcrossReads(t *testing.T) {
@@ -362,5 +368,106 @@ func TestPaneOutputChineseInputCursorAndNoSpuriousSpaces(t *testing.T) {
 	frame = behaviorFrame(t, c)
 	if frame.CursorX != 10 || frame.CursorY != 0 {
 		t.Fatalf("cursor after Right = (%d,%d), want (10,0) on '界'", frame.CursorX, frame.CursorY)
+	}
+}
+
+func TestSplitPaneShrinkAndEnlargePreservesLeftPaneContent(t *testing.T) {
+	s, c := newHelpServer(80, 12)
+	w := s.activeWindow()
+	w.tree = layout.New(1)
+	if !w.tree.Split(1, 2, layout.Vertical) {
+		t.Fatal("split failed")
+	}
+	w.activePane = 1
+	s.relayout()
+
+	lsLines := []string{
+		"$ ls",
+		"Makefile   assets  cmd     dist  docs",
+		"README.md  go.mod  go.sum  internal",
+		"scripts",
+		"$ ",
+	}
+	writePaneText(t, s, 1, strings.Join(lsLines, "\r\n"))
+	s.broadcast()
+
+	paneRows := func(f protocol.Frame, paneID int) []string {
+		for _, pr := range f.Panes {
+			if pr.ID != paneID {
+				continue
+			}
+			rows := make([]string, pr.H)
+			for y := 0; y < pr.H; y++ {
+				var sb strings.Builder
+				for x := 0; x < pr.W; x++ {
+					sb.WriteRune(cellAt(f, pr.X+x, pr.Y+y).Ch)
+				}
+				rows[y] = strings.TrimRight(sb.String(), " ")
+			}
+			return rows
+		}
+		t.Fatalf("pane %d not found in frame", paneID)
+		return nil
+	}
+
+	origFrame := behaviorFrame(t, c)
+	origRows := paneRows(origFrame, 1)
+	if origRows[1] != lsLines[1] || origRows[2] != lsLines[2] {
+		t.Fatalf("initial left pane rows = %q", origRows[:5])
+	}
+
+	// Shrink left pane repeatedly with keyboard resize (commits each step to VT)
+	// until it reaches minimum width, then enlarge it back to its original size.
+	origWidth := origFrame.Panes[0].W
+	for range 15 {
+		s.handleClientMessage(clientMsg{c, protocol.ActionResizePane{Direction: protocol.DirLeft, Delta: 2}})
+	}
+	shrunk := behaviorFrame(t, c)
+	if shrunk.Panes[0].W >= origWidth {
+		t.Fatalf("left pane did not shrink: width=%d, orig=%d", shrunk.Panes[0].W, origWidth)
+	}
+	for range 15 {
+		s.handleClientMessage(clientMsg{c, protocol.ActionResizePane{Direction: protocol.DirRight, Delta: 2}})
+	}
+	// Restore exact original width if step size overshot.
+	for {
+		curW := behaviorFrame(t, c).Panes[0].W
+		if curW == origWidth {
+			break
+		}
+		dir := protocol.DirLeft
+		if curW < origWidth {
+			dir = protocol.DirRight
+		}
+		s.handleClientMessage(clientMsg{c, protocol.ActionResizePane{Direction: dir, Delta: 1}})
+	}
+
+	restored := behaviorFrame(t, c)
+	gotRows := paneRows(restored, 1)
+	for i, want := range []string{"$ ls", lsLines[1], lsLines[2], lsLines[3], "$"} {
+		if gotRows[i] != want {
+			t.Errorf("row %d after shrink+enlarge = %q, want %q (all rows: %q)", i, gotRows[i], want, gotRows)
+		}
+	}
+	if restored.CursorX != origFrame.CursorX || restored.CursorY != origFrame.CursorY {
+		t.Errorf("cursor after shrink+enlarge = (%d,%d), want (%d,%d)", restored.CursorX, restored.CursorY, origFrame.CursorX, origFrame.CursorY)
+	}
+
+	// Also test committed mouse drag shrink followed by committed drag enlarge.
+	splitterID := restored.Splitters[0].ID
+	s.handleClientMessage(clientMsg{c, protocol.ActionDragStart{Splitter: splitterID}})
+	s.handleClientMessage(clientMsg{c, protocol.ActionDragUpdate{Splitter: splitterID, Delta: -25}})
+	s.handleClientMessage(clientMsg{c, protocol.ActionDragEnd{Splitter: splitterID}})
+
+	s.handleClientMessage(clientMsg{c, protocol.ActionDragStart{Splitter: splitterID}})
+	s.handleClientMessage(clientMsg{c, protocol.ActionDragUpdate{Splitter: splitterID, Delta: 25}})
+	s.handleClientMessage(clientMsg{c, protocol.ActionDragEnd{Splitter: splitterID}})
+
+	afterDrag := behaviorFrame(t, c)
+	gotDragRows := paneRows(afterDrag, 1)
+	for i, want := range []string{"$ ls", lsLines[1], lsLines[2], lsLines[3], "$"} {
+		if gotDragRows[i] != want {
+			t.Errorf("row %d after drag shrink+enlarge = %q, want %q (all rows: %q)", i, gotDragRows[i], want, gotDragRows)
+		}
 	}
 }

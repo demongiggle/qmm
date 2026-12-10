@@ -34,11 +34,20 @@ type CellGrid interface {
 	RowWrapped(y int) bool
 }
 
-// Scrollback receives history events under the VT lock. AppendRow must
-// consume the row before returning, while it still belongs to the screen.
+// HistoryRow is one row stored in scrollback, containing raw terminal glyphs
+// and whether the row soft-wrapped onto the following row.
+type HistoryRow struct {
+	Cells   []Glyph
+	Wrapped bool
+}
+
+// Scrollback stores history rows scrolled off the top of the main screen.
+// All methods are called while the VT lock is held.
 type Scrollback interface {
-	AppendRow(grid CellGrid, y int)
+	AppendRow(row HistoryRow)
 	Clear()
+	Snapshot() []HistoryRow
+	Replace(rows []HistoryRow)
 }
 
 // View represents the view of the virtual terminal emulator.

@@ -136,9 +136,22 @@ func TestResizePreservesScrollback(t *testing.T) {
 	if got := scrollbackTexts(r); len(got) != 2 {
 		t.Fatalf("history = %q, want two lines", got)
 	}
+	// Growing vertically pulls scrolled-off lines back onto the visible screen;
+	// shrinking back pushes them into scrollback again without losing any line.
 	p.vt.Resize(4, 4)
-	if got := scrollbackTexts(r); len(got) != 2 {
-		t.Fatalf("resize changed history: %q", got)
+	buf := p.copyBuffer()
+	var texts []string
+	for _, l := range buf {
+		if text := l.text(); text != "" {
+			texts = append(texts, text)
+		}
+	}
+	if got := strings.Join(texts, "|"); got != "x-1|x-2|x-3" {
+		t.Fatalf("copy buffer after grow = %q, want x-1|x-2|x-3", got)
+	}
+	p.vt.Resize(10, 2)
+	if got := strings.Join(scrollbackTexts(r), "|"); got != "x-1|x-2" {
+		t.Fatalf("history after shrinking back = %q, want x-1|x-2", got)
 	}
 }
 

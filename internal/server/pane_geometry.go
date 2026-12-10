@@ -126,8 +126,8 @@ func (s *session) relayout(cols, rows int) {
 }
 
 func resizePane(p *pane, cols, rows int) {
+	p.vt.Resize(cols, rows)
 	if p.ptmx != nil {
 		_ = pty.Setsize(p.ptmx, &pty.Winsize{Rows: uint16(rows), Cols: uint16(cols)})
 	}
-	p.vt.Resize(cols, rows)
 }

@@ -111,20 +111,18 @@ func trimmedCopyLine(l copyLine) copyLine {
 }
 
 // scrollback is a bounded ring of immutable rows. The pane VT lock protects
-// appends, clears and snapshots together with the live screen.
+// appends, clears, reflow replacements, and snapshots together with the live screen.
 type scrollback struct {
-	lines  []copyLine
+	lines  []vt10x.HistoryRow
 	oldest int
 }
 
-func (r *scrollback) AppendRow(grid vt10x.CellGrid, y int) {
-	cols, _ := grid.Size()
-	line := trimmedCopyLine(snapshotRow(grid, y, cols))
+func (r *scrollback) AppendRow(row vt10x.HistoryRow) {
 	if len(r.lines) < scrollbackLimit {
-		r.lines = append(r.lines, line)
+		r.lines = append(r.lines, row)
 		return
 	}
-	r.lines[r.oldest] = line
+	r.lines[r.oldest] = row
 	r.oldest = (r.oldest + 1) % scrollbackLimit
 }
 
@@ -133,12 +131,66 @@ func (r *scrollback) Clear() {
 	r.oldest = 0
 }
 
-// History copies the row headers in chronological order. Their cells remain
-// valid after the VT evicts rows or the application clears history.
+// Snapshot returns the stored history rows in chronological order (oldest first).
+func (r *scrollback) Snapshot() []vt10x.HistoryRow {
+	if len(r.lines) == 0 {
+		return nil
+	}
+	out := make([]vt10x.HistoryRow, 0, len(r.lines))
+	out = append(out, r.lines[r.oldest:]...)
+	return append(out, r.lines[:r.oldest]...)
+}
+
+// Replace installs rows as the ring's full contents, keeping the newest
+// scrollbackLimit entries if rows exceeds the cap.
+func (r *scrollback) Replace(rows []vt10x.HistoryRow) {
+	if len(rows) == 0 {
+		r.Clear()
+		return
+	}
+	if len(rows) > scrollbackLimit {
+		rows = rows[len(rows)-scrollbackLimit:]
+	}
+	r.lines = append([]vt10x.HistoryRow(nil), rows...)
+	r.oldest = 0
+}
+
+// History returns immutable copyLines in chronological order. Their cells remain
+// valid after the VT evicts rows, reflows, or clears history.
 func (r *scrollback) History() []copyLine {
-	lines := make([]copyLine, 0, len(r.lines))
-	lines = append(lines, r.lines[r.oldest:]...)
-	return append(lines, r.lines[:r.oldest]...)
+	rows := r.Snapshot()
+	lines := make([]copyLine, len(rows))
+	for i, row := range rows {
+		lines[i] = copyLineFromGlyphs(row)
+	}
+	return lines
+}
+
+func copyLineFromGlyphs(row vt10x.HistoryRow) copyLine {
+	if len(row.Cells) == 0 {
+		return blankCopyLine(1)
+	}
+	cells := make([]copyCell, len(row.Cells))
+	for x, g := range row.Cells {
+		cell := copyCell{
+			Ch:    g.Char,
+			FG:    vtColor(g.FG),
+			BG:    vtColor(g.BG),
+			Style: vtStyle(g.Mode),
+			URL:   g.URL,
+			URLID: g.URLID,
+		}
+		switch {
+		case g.Mode&vt10x.AttrWideDummy != 0:
+			cell.Ch = 0
+		case g.Mode&vt10x.AttrWide != 0 && x+1 >= len(row.Cells):
+			cell.Ch = ' '
+		case cell.Ch == 0:
+			cell.Ch = ' '
+		}
+		cells[x] = cell
+	}
+	return copyLine{cells: cells, wrapped: row.Wrapped}
 }
 
 func clampInt(v, lo, hi int) int {

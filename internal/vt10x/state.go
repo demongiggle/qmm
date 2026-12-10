@@ -21,6 +21,7 @@ const (
 	attrWrap
 	AttrWide
 	AttrWideDummy
+	attrWrapPad
 )
 
 const (
@@ -375,10 +376,10 @@ func (t *State) clearWideAt(x, y int) {
 	mode := t.lines[y][x].Mode
 	if mode&AttrWide != 0 && x+1 < t.cols && t.lines[y][x+1].Mode&AttrWideDummy != 0 {
 		t.lines[y][x+1].Char = ' '
-		t.lines[y][x+1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[y][x+1].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 	} else if mode&AttrWideDummy != 0 && x > 0 && t.lines[y][x-1].Mode&AttrWide != 0 {
 		t.lines[y][x-1].Char = ' '
-		t.lines[y][x-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[y][x-1].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 	}
 }
 
@@ -399,7 +400,7 @@ func (t *State) setChar(c rune, attr *Glyph, x, y, width int) {
 
 	g := *attr
 	g.Char = c
-	g.Mode &^= AttrWide | AttrWideDummy | attrWrap
+	g.Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 	//if t.options.BrightBold && attr.Mode&AttrBold != 0 && attr.FG < 8 {
 	if attr.Mode&AttrBold != 0 && attr.FG < 8 {
 		g.FG = attr.FG + 8
@@ -439,11 +440,10 @@ func (t *State) reset() {
 	t.kittyStack = nil
 	t.altKittyStack = nil
 	t.modifyOtherKeys = 0
-	t.clear(0, 0, t.rows-1, t.cols-1)
+	t.clearAll()
 	t.moveTo(0, 0)
 }
 
-// TODO: definitely can improve allocs
 func (t *State) resize(cols, rows int) bool {
 	if cols == t.cols && rows == t.rows {
 		return false
@@ -451,65 +451,73 @@ func (t *State) resize(cols, rows int) bool {
 	if cols < 1 || rows < 1 {
 		return false
 	}
-	slide := t.cur.Y - rows + 1
-	if slide > 0 {
-		copy(t.lines, t.lines[slide:slide+rows])
-		copy(t.altLines, t.altLines[slide:slide+rows])
-	}
 
-	lines, altLines, tabs := t.lines, t.altLines, t.tabs
-	t.lines = make([]line, rows)
-	t.altLines = make([]line, rows)
-	t.dirty = make([]bool, rows)
-	t.tabs = make([]bool, cols)
-
-	minrows := min(rows, t.rows)
-	mincols := min(cols, t.cols)
-	t.changed |= ChangedScreen
-	for i := 0; i < rows; i++ {
-		t.dirty[i] = true
-		t.lines[i] = make(line, cols)
-		t.altLines[i] = make(line, cols)
-	}
-	for i := 0; i < minrows; i++ {
-		copy(t.lines[i], lines[i])
-		copy(t.altLines[i], altLines[i])
-		if cols < t.cols && cols > 0 {
-			if t.lines[i][cols-1].Mode&AttrWide != 0 {
-				t.lines[i][cols-1].Char = ' '
-				t.lines[i][cols-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
-			}
-			if t.altLines[i][cols-1].Mode&AttrWide != 0 {
-				t.altLines[i][cols-1].Char = ' '
-				t.altLines[i][cols-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
-			}
+	// First-time initialization from zero dimensions: just allocate blank grids.
+	if t.cols == 0 || t.rows == 0 {
+		t.lines = makeBlankLines(cols, rows, DefaultBG)
+		t.altLines = makeBlankLines(cols, rows, DefaultBG)
+		t.dirty = make([]bool, rows)
+		for i := range t.dirty {
+			t.dirty[i] = true
 		}
+		t.tabs = make([]bool, cols)
+		for i := tabspaces; i < cols; i += tabspaces {
+			t.tabs[i] = true
+		}
+		t.cols = cols
+		t.rows = rows
+		t.changed |= ChangedScreen
+		t.setScroll(0, rows-1)
+		t.moveTo(t.cur.X, t.cur.Y)
+		return false
 	}
-	copy(t.tabs, tabs)
+
+	altActive := t.mode&ModeAltScreen != 0
+	oldMain, oldAlt := t.lines, t.altLines
+	if altActive {
+		oldMain, oldAlt = t.altLines, t.lines
+	}
+
+	altSlide := 0
+	if altActive {
+		altSlide = t.cur.Y - rows + 1
+	}
+	newAlt := resizeFixed(oldAlt, t.cols, t.rows, cols, rows, altSlide, t.cur.Attr.BG)
+	newMain := t.reflowMainScreen(oldMain, cols, rows, altActive)
+
+	if altActive {
+		t.lines = newAlt
+		t.altLines = newMain
+	} else {
+		t.lines = newMain
+		t.altLines = newAlt
+	}
+
+	newTabs := make([]bool, cols)
+	copy(newTabs, t.tabs)
 	if cols > t.cols {
 		i := t.cols - 1
-		for i > 0 && !tabs[i] {
+		for i > 0 && !newTabs[i] {
 			i--
 		}
-		for i += tabspaces; i < len(tabs); i += tabspaces {
-			tabs[i] = true
+		for i += tabspaces; i < len(newTabs); i += tabspaces {
+			newTabs[i] = true
 		}
 	}
+	t.tabs = newTabs
 
+	t.dirty = make([]bool, rows)
+	for i := range t.dirty {
+		t.dirty[i] = true
+	}
+	t.changed |= ChangedScreen
 	t.cols = cols
 	t.rows = rows
 	t.setScroll(0, rows-1)
-	t.moveTo(t.cur.X, t.cur.Y)
-	for i := 0; i < 2; i++ {
-		if mincols < cols && minrows > 0 {
-			t.clear(mincols, 0, cols-1, minrows-1)
-		}
-		if cols > 0 && minrows < rows {
-			t.clear(0, minrows, cols-1, rows-1)
-		}
-		t.swapScreen()
+	if altActive {
+		t.moveTo(t.cur.X, t.cur.Y)
 	}
-	return slide > 0
+	return altSlide > 0
 }
 
 func (t *State) clear(x0, y0, x1, y1 int) {
@@ -528,11 +536,11 @@ func (t *State) clear(x0, y0, x1, y1 int) {
 		t.dirty[y] = true
 		if x0 > 0 && t.lines[y][x0].Mode&AttrWideDummy != 0 && t.lines[y][x0-1].Mode&AttrWide != 0 {
 			t.lines[y][x0-1].Char = ' '
-			t.lines[y][x0-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+			t.lines[y][x0-1].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 		}
 		if x1+1 < t.cols && t.lines[y][x1].Mode&AttrWide != 0 && t.lines[y][x1+1].Mode&AttrWideDummy != 0 {
 			t.lines[y][x1+1].Char = ' '
-			t.lines[y][x1+1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+			t.lines[y][x1+1].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 		}
 		for x := x0; x <= x1; x++ {
 			t.lines[y][x] = Glyph{
@@ -642,7 +650,7 @@ func (t *State) scrollUp(n int) {
 	n = clamp(n, 0, t.bottom-t.top+1)
 	if t.history != nil && t.top == 0 && t.mode&ModeAltScreen == 0 {
 		for y := 0; y < n; y++ {
-			t.history.AppendRow(t, y)
+			t.history.AppendRow(t.snapshotHistoryRow(y))
 		}
 	}
 	t.moveLinesUp(t.top, n)
@@ -886,14 +894,14 @@ func (t *State) insertBlanks(n int) {
 	}
 	if src > 0 && t.lines[t.cur.Y][src].Mode&AttrWideDummy != 0 && t.lines[t.cur.Y][src-1].Mode&AttrWide != 0 {
 		t.lines[t.cur.Y][src-1].Char = ' '
-		t.lines[t.cur.Y][src-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[t.cur.Y][src-1].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 		t.lines[t.cur.Y][src].Char = ' '
-		t.lines[t.cur.Y][src].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[t.cur.Y][src].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 	}
 	copy(t.lines[t.cur.Y][dst:dst+size], t.lines[t.cur.Y][src:src+size])
 	if t.lines[t.cur.Y][t.cols-1].Mode&AttrWide != 0 {
 		t.lines[t.cur.Y][t.cols-1].Char = ' '
-		t.lines[t.cur.Y][t.cols-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[t.cur.Y][t.cols-1].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 	}
 	for x := src; x < dst; x++ {
 		t.lines[t.cur.Y][x] = Glyph{
@@ -934,13 +942,16 @@ func (t *State) deleteChars(n int) {
 	}
 	if dst > 0 && t.lines[t.cur.Y][dst].Mode&AttrWideDummy != 0 && t.lines[t.cur.Y][dst-1].Mode&AttrWide != 0 {
 		t.lines[t.cur.Y][dst-1].Char = ' '
-		t.lines[t.cur.Y][dst-1].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[t.cur.Y][dst-1].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 	}
 	if t.lines[t.cur.Y][src].Mode&AttrWideDummy != 0 {
 		t.lines[t.cur.Y][src].Char = ' '
-		t.lines[t.cur.Y][src].Mode &^= AttrWide | AttrWideDummy | attrWrap
+		t.lines[t.cur.Y][src].Mode &^= AttrWide | AttrWideDummy | attrWrap | attrWrapPad
 	}
 	copy(t.lines[t.cur.Y][dst:dst+size], t.lines[t.cur.Y][src:src+size])
+	for x := dst; x < dst+size; x++ {
+		t.lines[t.cur.Y][x].Mode &^= attrWrap | attrWrapPad
+	}
 	for x := t.cols - n; x < t.cols; x++ {
 		t.lines[t.cur.Y][x] = Glyph{
 			Char: ' ',
