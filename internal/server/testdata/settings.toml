@@ -18,3 +18,7 @@
 
 [copy]
   copy_key = "Ctrl-Insert"
+
+[dropdown]
+  height = "50%"
+  side_margin = "15%"

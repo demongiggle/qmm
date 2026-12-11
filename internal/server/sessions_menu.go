@@ -32,6 +32,9 @@ func (s *Server) sessionInfo() protocol.SessionInfo {
 	if s.sess != nil {
 		wins = len(s.sess.windows.ordered)
 		panes = len(s.sess.panes)
+		if s.sess.dropdown.pane != nil && panes > 0 {
+			panes--
+		}
 	}
 	created := s.createdAt.Unix()
 	if s.createdAt.IsZero() {

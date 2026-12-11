@@ -23,6 +23,7 @@ Prefix is `Ctrl-a`: press and release it, then press the next key.
 | `Ctrl-a` `x` | Close current pane |
 | `Ctrl-a` `&` | Shut down session (confirm) |
 | `Ctrl-a` `z` | Toggle floating pane zoom |
+| `Ctrl-a` `` ` `` | Toggle global drop-down panel |
 | `Ctrl-a` `[` | Enter scrollback / copy mode |
 | `Ctrl-a` `]` | Paste the last copied text |
 | `Ctrl-a` `=` | Choose from paste history |
@@ -51,6 +52,31 @@ when released, while dragging an inactive tab does not select it. The order
 lives in the running session, so detach/reattach keeps it but a server restart
 does not. Some terminals consume Shift-arrow chords themselves; configure the
 host terminal to pass them through if `Ctrl-a` `Shift+←/→` does nothing.
+
+### Drop-down panel
+
+Press ``Ctrl-a` `` ` `` to toggle a global drop-down terminal panel anchored at
+the top of the screen. The panel covers the panes, dividers, and any floating
+zoom beneath it, occupying **30%** of the content height with a **10%** side
+margin on the left and right by default. Both values can be adjusted live under
+**Drop-down panel** in `Ctrl-a` `s` (`height` and `side_margin` under
+`[dropdown]` in `config.toml`).
+
+The drop-down shell is shared across all windows in the session: hiding it and
+switching windows keeps its running command, working directory, output, and
+scrollback intact. Visibility is session-wide across attached clients.
+
+While the drop-down panel is open, it owns keyboard and mouse focus so clicks,
+drags, tab switches, splits, and window commands cannot disturb the panes
+underneath. Panel-scoped commands (`Ctrl-a` `` ` ``, `Ctrl-a` `Ctrl+a`,
+`Ctrl-a` `[`, `Ctrl-a` `]`, `Ctrl-a` `=`, mouse text selection, and wheel
+scrolling inside the panel) and session basics (`Ctrl-a` `s`, `Ctrl-a` `?`,
+`Ctrl-a` `d`, `Ctrl-a` `&`) remain available.
+
+Exiting the shell inside the drop-down panel simply closes and hides the panel;
+the next toggle spawns a fresh shell. When leaving qmm (by exiting the last
+regular pane, `Ctrl-a` `&`, or `qmm kill-server`), qmm ignores whatever is
+running in the drop-down panel and tears it down without prompting.
 
 ### Fast, precise pane movement
 
@@ -94,7 +120,8 @@ key to close it. The menu is local to the attached client.
 Settings include the theme, status clock, cursor shape (`Block`, `Underline`, or
 `Bar`), cursor blink, pane-number timeout, double-click zoom, close-pane
 confirmation, keyboard resize step, automatic window names, shutdown
-confirmation, and the copy-selection key.
+confirmation, the copy-selection key, and drop-down panel height and side
+margin.
 
 **Theme** selects one of the built-in palettes or **Default (terminal)**. A
 named theme colors every piece of qmm chrome — status and copy bars, borders,

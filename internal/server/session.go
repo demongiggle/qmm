@@ -52,6 +52,7 @@ type window struct {
 type session struct {
 	name        string
 	windows     windowList
+	dropdown    dropdownState
 	nextPaneID  int
 	panes       map[int]*pane
 	settings    settingsState
@@ -387,6 +388,23 @@ func (s *session) activePane() *pane {
 		return nil
 	}
 	return s.panes[w.activePane]
+}
+
+// focusedPane returns the pane that currently owns keyboard and copy/paste
+// focus: the global drop-down pane while it is open, otherwise the active
+// window's active pane.
+func (s *session) focusedPane() *pane {
+	if s == nil {
+		return nil
+	}
+	if s.dropdown.open && s.dropdown.pane != nil {
+		return s.dropdown.pane
+	}
+	return s.activePane()
+}
+
+func (s *session) isDropdownPane(paneID int) bool {
+	return s != nil && s.dropdown.pane != nil && s.dropdown.pane.id == paneID
 }
 
 // activePaneCWD returns the working directory of the active pane's foreground

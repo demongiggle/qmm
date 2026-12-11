@@ -50,10 +50,18 @@ func TestPrefixSOpensCategorizedSettings(t *testing.T) {
 		"Pane number timeout", "Double-click zoom", "Confirm close pane", "Keyboard resize step",
 		"Automatic window names", "Confirm shutdown", "[On]",
 		"[Block]", "[Off]", "[2s]", "[2 cells]", "Copy mode", "Copy selection key",
-		"[Ctrl-Y]", "r reload", "q/Esc close",
+		"[Ctrl-Y]", "r reload", "q close",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("settings frame missing %q:\n%s", want, text)
+		}
+	}
+	// Scroll to the end to verify the Drop-down panel section as well.
+	s.handleInput(c, []byte("\x1b[F")) // End
+	bottomText := frameText(*c.frame)
+	for _, want := range []string{"Drop-down panel", "Height", "[30%]", "Side margin", "[10%]"} {
+		if !strings.Contains(bottomText, want) {
+			t.Errorf("scrolled settings frame missing %q:\n%s", want, bottomText)
 		}
 	}
 	for _, removed := range []string{"Status bar color", "Active pane border", "Status line color"} {
@@ -136,7 +144,7 @@ func TestSettingsPageScrollsOnSmallTerminal(t *testing.T) {
 		t.Fatalf("End scroll top = %d, want %d", c.settingsTop, maxTop)
 	}
 	text = frameText(*c.frame)
-	for _, want := range []string{"Copy mode", "Copy selection key"} {
+	for _, want := range []string{"Drop-down panel", "Height", "Side margin"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("scrolled settings frame missing %q:\n%s", want, text)
 		}

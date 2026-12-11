@@ -52,6 +52,10 @@ func (g paneGeometry) splitRects() map[int]layout.Rect {
 
 // paneRects are the committed viewports for hit testing, copy and selection.
 func (s *Server) paneRects() map[int]layout.Rect {
+	if s.dropdownOpen() {
+		_, inner := s.dropdownRects()
+		return map[int]layout.Rect{s.sess.dropdown.pane.id: inner}
+	}
 	w := s.activeWindow()
 	if w == nil {
 		return nil
@@ -122,6 +126,11 @@ func (s *session) relayout(cols, rows int) {
 				resizePane(p, max(1, r.W), max(1, r.H))
 			}
 		}
+	}
+	if s.dropdown.pane != nil {
+		opts := s.opts()
+		_, inner := dropdownRects(cols, rows, opts.dropdownHeightPercent(), opts.dropdownMarginPercent())
+		resizePane(s.dropdown.pane, max(1, inner.W), max(1, inner.H))
 	}
 }
 

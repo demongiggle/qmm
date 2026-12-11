@@ -137,6 +137,9 @@ func (s *Server) paneAtPoint(x, y int) (*pane, layout.Rect, bool) {
 			return p, r, true
 		}
 	}
+	if s.dropdownOpen() {
+		return nil, layout.Rect{}, false
+	}
 	p := s.sess.activePane()
 	if p == nil {
 		return nil, layout.Rect{}, false

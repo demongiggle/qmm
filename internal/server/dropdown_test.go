@@ -1,0 +1,429 @@
+package server
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/demongiggle/qmm/internal/layout"
+	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/vt10x"
+)
+
+func attachTestDropdownPane(t *testing.T, s *Server, content string) (*pane, *os.File) {
+	t.Helper()
+	_, inner := s.dropdownRects()
+	f, err := os.CreateTemp(t.TempDir(), "dropdown-ptmx")
+	if err != nil {
+		t.Fatalf("create temp ptmx: %v", err)
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	id := s.sess.nextPaneID
+	s.sess.nextPaneID++
+	p := &pane{
+		id:   id,
+		ptmx: f,
+	}
+	p.initTerminal(max(1, inner.W), max(1, inner.H))
+	if content != "" {
+		_, _ = p.vt.Write([]byte(content))
+	}
+	s.sess.panes[id] = p
+	s.sess.dropdown.pane = p
+	return p, f
+}
+
+func readFileString(t *testing.T, f *os.File) string {
+	t.Helper()
+	raw, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatalf("read %s: %v", f.Name(), err)
+	}
+	return string(raw)
+}
+
+func TestDropdownRects(t *testing.T) {
+	cases := []struct {
+		name           string
+		cols, rows     int
+		height, margin int
+		wantOuter      layout.Rect
+		wantInner      layout.Rect
+	}{
+		{
+			name: "80x23 default 30% height 10% margin",
+			cols: 80, rows: 23, height: 30, margin: 10,
+			wantOuter: layout.Rect{X: 8, Y: 0, W: 64, H: 7},
+			wantInner: layout.Rect{X: 9, Y: 0, W: 62, H: 6},
+		},
+		{
+			name: "120x39 default 30% height 10% margin",
+			cols: 120, rows: 39, height: 30, margin: 10,
+			wantOuter: layout.Rect{X: 12, Y: 0, W: 96, H: 12},
+			wantInner: layout.Rect{X: 13, Y: 0, W: 94, H: 11},
+		},
+		{
+			name: "40x9 minimum terminal",
+			cols: 40, rows: 9, height: 30, margin: 10,
+			wantOuter: layout.Rect{X: 4, Y: 0, W: 32, H: 3},
+			wantInner: layout.Rect{X: 5, Y: 0, W: 30, H: 2},
+		},
+		{
+			name: "zero margin full width",
+			cols: 80, rows: 23, height: 20, margin: 0,
+			wantOuter: layout.Rect{X: 0, Y: 0, W: 80, H: 5},
+			wantInner: layout.Rect{X: 1, Y: 0, W: 78, H: 4},
+		},
+		{
+			name: "max presets 70% height 25% margin",
+			cols: 80, rows: 23, height: 70, margin: 25,
+			wantOuter: layout.Rect{X: 20, Y: 0, W: 40, H: 16},
+			wantInner: layout.Rect{X: 21, Y: 0, W: 38, H: 15},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			outer, inner := dropdownRects(tc.cols, tc.rows, tc.height, tc.margin)
+			if outer != tc.wantOuter || inner != tc.wantInner {
+				t.Fatalf("dropdownRects(%d,%d,%d%%,%d%%) = outer:%+v inner:%+v, want outer:%+v inner:%+v",
+					tc.cols, tc.rows, tc.height, tc.margin, outer, inner, tc.wantOuter, tc.wantInner)
+			}
+		})
+	}
+}
+
+func TestDropdownComposeCoversLayoutAndZoom(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	s.sess.activeWindow().zoomed = true
+	p, _ := attachTestDropdownPane(t, s, "DROP-DOWN-HELLO")
+	s.sess.dropdown.open = true
+	s.broadcast()
+
+	if c.frame == nil {
+		t.Fatal("expected frame after broadcast")
+	}
+	f := *c.frame
+	outer, inner := s.dropdownRects()
+
+	// 3-sided top-attached drawer: left & right borders start at Y=0, bottom corners at Y=outer.Bottom()-1.
+	if got := cellAt(f, outer.X, 0).Ch; got != '│' {
+		t.Fatalf("left border at (%d,0) = %q, want '│'", outer.X, got)
+	}
+	if got := cellAt(f, outer.Right()-1, 0).Ch; got != '│' {
+		t.Fatalf("right border at (%d,0) = %q, want '│'", outer.Right()-1, got)
+	}
+	if got := cellAt(f, outer.X, outer.Bottom()-1).Ch; got != '└' {
+		t.Fatalf("bottom-left corner = %q, want '└'", got)
+	}
+	if got := cellAt(f, outer.Right()-1, outer.Bottom()-1).Ch; got != '┘' {
+		t.Fatalf("bottom-right corner = %q, want '┘'", got)
+	}
+	if text := frameText(f); !strings.Contains(text, "DROP-DOWN-HELLO") || !strings.Contains(text, "Drop-down") {
+		t.Fatalf("frame missing drop-down content or label:\n%s", text)
+	}
+
+	// Hit targets must expose ONLY the drop-down inner rect and hide tabs/splitters/[+].
+	if len(f.Panes) != 1 || f.Panes[0].ID != p.id ||
+		f.Panes[0].X != inner.X || f.Panes[0].Y != inner.Y || f.Panes[0].W != inner.W || f.Panes[0].H != inner.H {
+		t.Fatalf("frame.Panes = %+v, want single dropdown inner rect %+v", f.Panes, inner)
+	}
+	if len(f.Splitters) != 0 || len(f.Tabs) != 0 || f.HasNewWindowButton {
+		t.Fatalf("dropdown frame leaked background hit targets: splitters=%d tabs=%d newWin=%v",
+			len(f.Splitters), len(f.Tabs), f.HasNewWindowButton)
+	}
+	if !f.CursorVisible || f.CursorX < inner.X || f.CursorX >= inner.Right() || f.CursorY < inner.Y || f.CursorY >= inner.Bottom() {
+		t.Fatalf("cursor (%d,%d, visible=%v) outside dropdown inner rect %+v", f.CursorX, f.CursorY, f.CursorVisible, inner)
+	}
+}
+
+func TestDropdownModalFocusIsolation(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	// Wire a second window so window switching would be observable if not blocked.
+	w1Pane := &pane{id: 99, vt: vt10x.New(vt10x.WithSize(80, 23))}
+	s.sess.panes[99] = w1Pane
+	s.sess.windows.insert(1, &window{tree: layout.New(99), activePane: 99, name: "win1"})
+
+	basePtmx, err := os.CreateTemp(t.TempDir(), "base-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer basePtmx.Close()
+	s.sess.activePane().ptmx = basePtmx
+
+	_, dropPtmx := attachTestDropdownPane(t, s, "line one\r\nline two\r\nline three")
+	s.sess.dropdown.open = true
+	s.broadcast()
+
+	// Typing and bracketed paste go to the drop-down pane, never the underlying pane.
+	s.handleInput(c, []byte("hello"))
+	s.handlePaste(c, []byte(" pasted"))
+	// Literal Ctrl-a (prefix + Ctrl-a) goes to the drop-down pane.
+	s.handleInput(c, []byte{0x01, 0x01})
+
+	if got := readFileString(t, basePtmx); got != "" {
+		t.Fatalf("underlying pane received input while dropdown open: %q", got)
+	}
+	if got := readFileString(t, dropPtmx); got != "hello pasted\x01" {
+		t.Fatalf("dropdown pane received %q, want %q", got, "hello pasted\x01")
+	}
+
+	// Window/pane/layout prefix commands are blocked while open.
+	origWin := s.activeWindow()
+	origActivePane := origWin.activePane
+	origPaneCount := origWin.tree.Len()
+	for _, seq := range []string{"c", "n", "p", "l", "1", "|", "-", "o", "q", "m", "x", "z", "f", "L", "S"} {
+		fireBinding(s, c, seq)
+	}
+	if s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.tree.Len() != origPaneCount {
+		t.Fatalf("blocked prefix command modified underlying window state")
+	}
+	if origWin.zoomed || origWin.frozen || c.displayPanesOpen || c.paneMove != nil || c.menu != menuNone {
+		t.Fatalf("blocked prefix command mutated zoom/freeze/overlays: zoom=%v freeze=%v panes=%v move=%v menu=%v",
+			origWin.zoomed, origWin.frozen, c.displayPanesOpen, c.paneMove != nil, c.menu)
+	}
+
+	// Pointer actions targeting underlying windows/panes/tabs are swallowed.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: 60, Y: 15}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectWindow{Index: 1}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionNewWindow{}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionTogglePaneZoom{PaneID: 1}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionDragStart{Splitter: 0}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: 0, Y: 15}}) // outside dropdown
+	if s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.zoomed || c.drag != nil || c.selection != nil {
+		t.Fatalf("pointer actions outside dropdown affected underlying state or started out-of-bounds selection")
+	}
+
+	// Mouse selection INSIDE the drop-down panel works, and hiding drops it.
+	_, inner := s.dropdownRects()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: inner.X + 3, Y: inner.Y}})
+	if c.selection == nil || c.selection.paneID != s.sess.dropdown.pane.id {
+		t.Fatalf("expected mouse selection on dropdown pane, got %+v", c.selection)
+	}
+	// Copy selected text with Ctrl-Y, then paste into dropdown with Ctrl-a ].
+	s.handleInput(c, []byte{0x19})
+	if c.selection != nil {
+		t.Fatal("copy key did not clear dropdown selection")
+	}
+	if len(s.pasteHistory) == 0 || s.pasteHistory[0] != "line" {
+		t.Fatalf("pasteHistory = %q, want [\"line\"]", s.pasteHistory)
+	}
+	fireBinding(s, c, "]")
+	if got := readFileString(t, dropPtmx); !strings.HasSuffix(got, "line") {
+		t.Fatalf("prefix+] did not paste into dropdown pane, got %q", got)
+	}
+
+	// Wheel-up enters copy mode scoped to the dropdown pane; clicks outside are swallowed.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
+	if c.copyMode == nil || !c.copyMode.open || c.copyMode.paneID != s.sess.dropdown.pane.id {
+		t.Fatalf("wheel-up did not open copy mode on dropdown pane: %+v", c.copyMode)
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: 0, Y: 20}})
+	if c.copyMode == nil || !c.copyMode.open {
+		t.Fatal("click outside dropdown panel should not dismiss dropdown copy mode")
+	}
+	// Leave copy mode, then verify allowed menus (help, settings) open and close cleanly.
+	s.handleInput(c, []byte("q"))
+	if c.copyMode != nil && c.copyMode.open {
+		t.Fatal("q did not close copy mode")
+	}
+	fireBinding(s, c, "?")
+	if c.menu != menuHelp {
+		t.Fatal("prefix+? should work while dropdown is open")
+	}
+	s.handleInput(c, []byte("q"))
+	fireBinding(s, c, "s")
+	if c.menu != menuSettings {
+		t.Fatal("prefix+s should work while dropdown is open")
+	}
+	s.handleInput(c, []byte("q"))
+
+	// Toggle back to hide; dropdown stays alive and typing returns to underlying pane.
+	fireBinding(s, c, "`")
+	if s.dropdownOpen() {
+		t.Fatal("prefix+` did not hide dropdown")
+	}
+	if s.sess.dropdown.pane == nil {
+		t.Fatal("hiding dropdown should keep its pane alive")
+	}
+	s.handleInput(c, []byte("back"))
+	if got := readFileString(t, basePtmx); got != "back" {
+		t.Fatalf("underlying pane got %q after hide, want %q", got, "back")
+	}
+}
+
+func TestDropdownSettingsResizeLive(t *testing.T) {
+	s, c := newHelpServer(100, 40)
+	p, _ := attachTestDropdownPane(t, s, "resize-check")
+	s.sess.dropdown.open = true
+	s.relayout()
+	s.broadcast()
+
+	origOuter, origInner := s.dropdownRects()
+	if origOuter.H != 12 || origOuter.X != 10 {
+		t.Fatalf("default 100x40 dropdown outer = %+v, want X=10 H=12", origOuter)
+	}
+
+	// Open settings, jump to Height, increase from 30% -> 40%, then Side margin 10% -> 15%.
+	fireBinding(s, c, "s")
+	c.settingsCursor = settingCursorIndex(t, settingDropdownHeight)
+	s.settingsAdjust(c, 1) // 30% -> 40%
+	c.settingsCursor = settingCursorIndex(t, settingDropdownMargin)
+	s.settingsAdjust(c, 1) // 10% -> 15%
+	s.closeSettings(c)
+
+	newOuter, newInner := s.dropdownRects()
+	if newOuter.H <= origOuter.H || newOuter.X <= origOuter.X {
+		t.Fatalf("expected larger height and margin after settings adjust: before=%+v after=%+v", origOuter, newOuter)
+	}
+	cols, rows := p.vt.Size()
+	if cols != newInner.W || rows != newInner.H {
+		t.Fatalf("dropdown VT size = %dx%d, want %dx%d (was %dx%d)", cols, rows, newInner.W, newInner.H, origInner.W, origInner.H)
+	}
+}
+
+func TestDropdownOverFrozenWindow(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	s.activeWindow().frozen = true
+	_, dropPtmx := attachTestDropdownPane(t, s, "dropdown-over-frozen")
+
+	// prefix+` is allowed on a frozen window.
+	fireBinding(s, c, "`")
+	if !s.dropdownOpen() {
+		t.Fatal("prefix+` did not open dropdown over frozen window")
+	}
+	// Typing, paste, wheel copy mode, and mouse selection all work on the dropdown pane.
+	s.handleInput(c, []byte("ok"))
+	s.handlePaste(c, []byte("!"))
+	if got := readFileString(t, dropPtmx); got != "ok!" {
+		t.Fatalf("dropdown over frozen window received %q, want %q", got, "ok!")
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
+	if c.copyMode == nil || !c.copyMode.open {
+		t.Fatal("wheel-up did not open copy mode on dropdown over frozen window")
+	}
+	// Underlying window remains frozen.
+	if !s.activeWindow().frozen {
+		t.Fatal("opening dropdown thawed underlying frozen window")
+	}
+}
+
+func TestDropdownMultiClientSessionWide(t *testing.T) {
+	s, c1 := newHelpServer(80, 24)
+	c2 := newHelpClient()
+	s.clients[c2] = struct{}{}
+	c2.openOverlay(overlayPaneNumbers)
+	attachTestDropdownPane(t, s, "shared-dropdown")
+
+	fireBinding(s, c1, "`")
+	if !s.dropdownOpen() {
+		t.Fatal("client 1 failed to open dropdown")
+	}
+	if c2.displayPanesOpen {
+		t.Fatal("opening dropdown should clear peer client's transient overlays")
+	}
+	if c1.frame == nil || c2.frame == nil {
+		t.Fatal("broadcast did not render frames for both clients")
+	}
+	if !strings.Contains(frameText(*c1.frame), "shared-dropdown") || !strings.Contains(frameText(*c2.frame), "shared-dropdown") {
+		t.Fatal("dropdown visibility should be shared across attached clients")
+	}
+
+	fireBinding(s, c2, "`")
+	if s.dropdownOpen() {
+		t.Fatal("client 2 failed to hide shared dropdown")
+	}
+	if strings.Contains(frameText(*c1.frame), "shared-dropdown") {
+		t.Fatal("hiding dropdown from client 2 did not hide it on client 1")
+	}
+}
+
+func TestDropdownShellExitHidesWithoutShutdown(t *testing.T) {
+	s, _ := newHelpServer(80, 24)
+	p, _ := attachTestDropdownPane(t, s, "bye")
+	s.sess.dropdown.open = true
+	s.broadcast()
+
+	if shutdown := s.handlePaneExit(p.id); shutdown {
+		t.Fatal("dropdown pane exit must not shut down the session")
+	}
+	if s.dropdownOpen() || s.sess.dropdown.pane != nil {
+		t.Fatalf("dropdown state not cleared on pane exit: open=%v pane=%v", s.sess.dropdown.open, s.sess.dropdown.pane)
+	}
+	if _, exists := s.sess.panes[p.id]; exists {
+		t.Fatal("exited dropdown pane still in session.panes")
+	}
+}
+
+func TestDropdownPersistsAcrossWindowsAndIgnoresShutdown(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("/bin/sh unavailable")
+	}
+	t.Setenv("SHELL", "/bin/sh")
+	dir := filepath.Join(t.TempDir(), "sock")
+	t.Setenv("QMM_CONFIG", filepath.Join(dir, "config.toml"))
+	sock := filepath.Join(dir, "default")
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- Run(Config{SocketDir: dir})
+	}()
+	waitSocket(t, sock)
+
+	tc := dial(t, sock, 80, 24)
+	defer tc.conn.Close()
+	_ = tc.recv() // Welcome
+	_ = tc.recvFrame()
+
+	// Open drop-down panel on window 0 and echo a unique marker into its shell.
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return strings.Contains(frameText(f), "Drop-down")
+	})
+	_ = tc.codec.Send(protocol.Input{Data: []byte("echo DROPDOWN_PERSIST_OK\n")})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return strings.Contains(frameText(f), "DROPDOWN_PERSIST_OK")
+	})
+
+	// Hide, create window 1, reopen drop-down -> previous output must still be there.
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return !strings.Contains(frameText(f), "Drop-down")
+	})
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, 'c'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return len(f.Tabs) == 2
+	})
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		txt := frameText(f)
+		return strings.Contains(txt, "Drop-down") && strings.Contains(txt, "DROPDOWN_PERSIST_OK")
+	})
+
+	// Start a foreground process inside the drop-down panel, hide it, and exit both regular windows.
+	// Server must exit cleanly without blocking on the drop-down process.
+	_ = tc.codec.Send(protocol.Input{Data: []byte("sleep 300\n")})
+	time.Sleep(100 * time.Millisecond)
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return !strings.Contains(frameText(f), "Drop-down")
+	})
+
+	// Exit window 1, then exit window 0.
+	_ = tc.codec.Send(protocol.Input{Data: []byte("exit\n")})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return len(f.Tabs) == 1
+	})
+	_ = tc.codec.Send(protocol.Input{Data: []byte("exit\n")})
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("server returned error on shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not shut down cleanly while drop-down panel was running a process")
+	}
+}

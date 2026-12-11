@@ -23,7 +23,7 @@ func (s *Server) toggleWindowFreeze(_ *clientConn) {
 // Only session navigation and the thaw command are available in a frozen window.
 func frozenWindowBinding(seq string) bool {
 	switch seq {
-	case "f", "c", "n", "p", "l", "S", "?", "d":
+	case "f", "c", "n", "p", "l", "S", "?", "d", "`":
 		return true
 	}
 	return len(seq) == 1 && seq[0] >= '0' && seq[0] <= '9'

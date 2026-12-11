@@ -49,7 +49,7 @@ var helpSections = []helpSection{
 		Title: "Layout",
 		Items: []helpItem{
 			{"C-a L", "Saved layouts"},
-			{"C-a z", "Floating zoom"},
+			{"C-a z / C-a `", "Floating zoom / drop-down"},
 			{"C-a Ctrl+←/→/↑/↓", "Resize pane (repeat)"},
 		},
 	},

@@ -32,6 +32,8 @@ const (
 	settingAutoNameWindows  settingID = "auto_name_windows"
 	settingConfirmShutdown  settingID = "confirm_shutdown"
 	settingCopyKey          settingID = "copy_key"
+	settingDropdownHeight   settingID = "dropdown_height"
+	settingDropdownMargin   settingID = "dropdown_margin"
 )
 
 var (
@@ -68,6 +70,26 @@ var (
 		{ID: "ctrl-shift-c", Legacy: "Ctrl-Shift-C"},
 		{ID: "ctrl-insert", Legacy: "Ctrl-Insert"},
 	}
+
+	dropdownHeightChoices = []settingValue{
+		{ID: "20%"},
+		{ID: "30%"},
+		{ID: "40%"},
+		{ID: "50%"},
+		{ID: "60%"},
+		{ID: "70%"},
+	}
+	dropdownHeightValues = []int{20, 30, 40, 50, 60, 70}
+
+	dropdownMarginChoices = []settingValue{
+		{ID: "0%"},
+		{ID: "5%"},
+		{ID: "10%"},
+		{ID: "15%"},
+		{ID: "20%"},
+		{ID: "25%"},
+	}
+	dropdownMarginValues = []int{0, 5, 10, 15, 20, 25}
 )
 
 type settingValue struct {
@@ -150,6 +172,14 @@ var settingsSections = []settingsSection{
 		Title:     "Copy mode",
 		Options: []settingDef{
 			{ID: settingCopyKey, TOMLKey: "copy_key", Label: "Copy selection key", Values: copyKeyValues, Default: 0},
+		},
+	},
+	{
+		TOMLTable: "dropdown",
+		Title:     "Drop-down panel",
+		Options: []settingDef{
+			{ID: settingDropdownHeight, TOMLKey: "height", Label: "Height", Values: dropdownHeightChoices, Default: 1},
+			{ID: settingDropdownMargin, TOMLKey: "side_margin", Label: "Side margin", Values: dropdownMarginChoices, Default: 2},
 		},
 	},
 }
@@ -356,6 +386,30 @@ func (st *settingsState) confirmShutdown() bool {
 	return st.boolSetting(settingConfirmShutdown, true)
 }
 
+func (st *settingsState) dropdownHeightPercent() int {
+	def, ok := settingByID(settingDropdownHeight)
+	if !ok {
+		return 30
+	}
+	idx := st.index(def)
+	if idx < 0 || idx >= len(dropdownHeightValues) {
+		return 30
+	}
+	return dropdownHeightValues[idx]
+}
+
+func (st *settingsState) dropdownMarginPercent() int {
+	def, ok := settingByID(settingDropdownMargin)
+	if !ok {
+		return 10
+	}
+	idx := st.index(def)
+	if idx < 0 || idx >= len(dropdownMarginValues) {
+		return 10
+	}
+	return dropdownMarginValues[idx]
+}
+
 func settingsOptionCount() int {
 	count := 0
 	for _, section := range settingsSections {
@@ -537,6 +591,9 @@ func (s *Server) settingsAdjust(c *clientConn, delta int) {
 	s.sess.opts().adjust(def, delta)
 	if def.ID == settingTheme {
 		s.sess.updatePanePalette()
+	}
+	if def.ID == settingDropdownHeight || def.ID == settingDropdownMargin {
+		s.relayoutDropdown()
 	}
 	s.persistSettings(c, def.ID)
 	s.settingsSyncView(c)

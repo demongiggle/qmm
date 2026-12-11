@@ -360,6 +360,10 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 		c.drawStatusBar(&frame, setCell, s, opts, cols, rows)
 	}
 
+	if s.dropdown.open && s.dropdown.pane != nil {
+		c.drawDropdown(&frame, setCell, setPaneCell, s, opts, area)
+	}
+
 	return render()
 }
 

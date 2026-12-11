@@ -221,6 +221,7 @@ func (s *Server) reloadConfig(c *clientConn) {
 				}
 				s.sess.settings = st
 				s.sess.updatePanePalette()
+				s.relayoutDropdown()
 				s.needFull = true
 				if s.clientAttached(c) {
 					if warning != nil {

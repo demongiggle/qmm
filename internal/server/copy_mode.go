@@ -346,7 +346,7 @@ func (s *Server) openCopyMode(c *clientConn, scrollUp int) {
 		}
 		return
 	}
-	p := s.sess.activePane()
+	p := s.sess.focusedPane()
 	if p == nil {
 		return
 	}
@@ -384,6 +384,16 @@ func (s *Server) openCopyMode(c *clientConn, scrollUp int) {
 // handlers. A gesture outside the pane closes its copy view before normal
 // dispatch continues.
 func (s *Server) copyModeConsumesAction(c *clientConn, action any) bool {
+	if s.dropdownOpen() {
+		switch msg := action.(type) {
+		case protocol.ActionWheel, protocol.ActionSelectUpdate:
+			return false
+		case protocol.ActionSelectStart:
+			return !c.copyMode.covers(msg.X, msg.Y)
+		default:
+			return true
+		}
+	}
 	switch msg := action.(type) {
 	case protocol.ActionWheel, protocol.ActionSelectUpdate:
 	case protocol.ActionSelectStart:

@@ -68,6 +68,9 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 		if s.routeOverlay(c, in.msg) {
 			return false
 		}
+		if s.dropdownConsumesAction(c, in.msg) {
+			return false
+		}
 		s.handleAction(c, in.msg)
 	}
 	return s.shutdownRequested
@@ -75,7 +78,8 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 
 // handleAction applies a message that passed the client-local interaction rules.
 func (s *Server) handleAction(c *clientConn, action any) {
-	protocol.DispatchAction(actionTarget{s: s, c: c}, action, s.activeWindowFrozen())
+	frozen := s.activeWindowFrozen() && !s.dropdownOpen()
+	protocol.DispatchAction(actionTarget{s: s, c: c}, action, frozen)
 }
 
 // killPaneNow escalates a pane that ignored SIGHUP to SIGKILL. It runs in the
@@ -387,6 +391,7 @@ var prefixBindings = []prefixBinding{
 	// Saved per-window layouts: restore into a new window, save, or delete.
 	prefixBind("L", func(s *Server, c *clientConn) { s.openLayoutsMenu(c) }),
 	prefixBind("z", func(s *Server, c *clientConn) { s.toggleZoom() }),
+	prefixBind("`", func(s *Server, c *clientConn) { s.toggleDropdown(c) }),
 	prefixBind("d", func(s *Server, c *clientConn) { s.detachClient(c, "detached") }),
 	prefixBind("?", func(s *Server, c *clientConn) { s.toggleHelp(c) }),
 	prefixBind("\x01", func(s *Server, c *clientConn) { s.writeRaw(c, []byte{0x01}) }),
@@ -422,10 +427,10 @@ func init() {
 }
 
 func (s *Server) writeRaw(c *clientConn, data []byte) {
-	if s.activeWindowFrozen() {
+	if !s.dropdownOpen() && s.activeWindowFrozen() {
 		return
 	}
-	p := s.sess.activePane()
+	p := s.sess.focusedPane()
 	if p == nil {
 		return
 	}
@@ -474,10 +479,10 @@ func sanitizeBracketedPaste(data []byte) []byte {
 // writePanePaste writes pasted bytes to the active pane, wrapping them in
 // DEC mode 2004 bracketed-paste escapes when the pane has requested them.
 func (s *Server) writePanePaste(c *clientConn, data []byte) {
-	if len(data) == 0 || s.activeWindowFrozen() || s.sess == nil {
+	if len(data) == 0 || (!s.dropdownOpen() && s.activeWindowFrozen()) || s.sess == nil {
 		return
 	}
-	p := s.sess.activePane()
+	p := s.sess.focusedPane()
 	if p == nil || p.ptmx == nil {
 		return
 	}
@@ -505,7 +510,7 @@ func (s *Server) paneTerminalMode() termkeys.Mode {
 	if s.sess == nil {
 		return termkeys.Mode{}
 	}
-	p := s.sess.activePane()
+	p := s.sess.focusedPane()
 	if p == nil || p.vt == nil {
 		return termkeys.Mode{}
 	}
@@ -728,7 +733,12 @@ func isPrefixOfBinding(seq string) bool {
 }
 
 func fireBinding(s *Server, c *clientConn, seq string) {
-	if s.activeWindowFrozen() && !frozenWindowBinding(seq) {
+	if s.dropdownOpen() {
+		if !dropdownAllowedBinding(seq) {
+			c.clearRepeat()
+			return
+		}
+	} else if s.activeWindowFrozen() && !frozenWindowBinding(seq) {
 		c.clearRepeat()
 		return
 	}

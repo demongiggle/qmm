@@ -350,7 +350,7 @@ func (s *Server) broadcast() {
 	var rects map[int]layout.Rect
 	w := s.activeWindow()
 	for c := range s.clients {
-		if w != nil && w.frozen {
+		if w != nil && w.frozen && !s.dropdownOpen() {
 			c.cancelFrozenWindowInteractions()
 		}
 		if c.windowDrag != nil && s.sess.windows.byID(c.windowDrag.source) == nil {
@@ -421,6 +421,18 @@ func (s *Server) teardown(reason string) {
 // shut down (no windows remain).
 func (s *Server) handlePaneExit(paneID int) bool {
 	delete(s.paneKillDeadlines, paneID)
+	if s.sess.isDropdownPane(paneID) {
+		p := s.sess.dropdown.pane
+		if p != nil {
+			_ = p.ptmx.Close()
+		}
+		delete(s.sess.panes, paneID)
+		s.sess.dropdown.pane = nil
+		s.sess.dropdown.open = false
+		s.needFull = true
+		s.broadcast()
+		return false
+	}
 	target := s.sess.windowWithPane(paneID)
 	p := s.sess.panes[paneID]
 	if p != nil {
