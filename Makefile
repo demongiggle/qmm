@@ -20,7 +20,7 @@ LDFLAGS ?= -s -w -X main.version=$(VERSION)
 
 .DEFAULT_GOAL := all
 
-.PHONY: all build clean test vet fmt fmt-check check install release help
+.PHONY: all build clean test vet fmt fmt-check check install release demo help
 
 all: build
 
@@ -30,6 +30,9 @@ build:
 
 test:
 	$(GO) test $(GO_TEST_FLAGS) ./...
+
+demo:
+	./scripts/record-demo.sh
 
 vet:
 	$(GO) vet ./...
@@ -71,6 +74,7 @@ help:
 	@printf '  fmt-check   Verify Go source formatting\n'
 	@printf '  check       Format check, vet, build, and test\n'
 	@printf '  clean       Remove %s\n' '$(BINARY)'
+	@printf '  demo        Regenerate assets/demo.gif (needs tmux, bash, htop, python3+Pillow, ffmpeg)\n'
 	@printf '  help        Show this help\n'
 	@printf '\nCommon overrides: BINARY, INSTALL_NAME, GOFLAGS, GO_TEST_FLAGS,\n'
 	@printf '                 PREFIX, BINDIR, DESTDIR, VERSION, LDFLAGS,\n'

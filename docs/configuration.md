@@ -12,6 +12,43 @@ malformed, qmm backs it up as `config.toml.<timestamp>.bak` and writes fresh
 defaults. Startup warnings appear once on the first attached client and are
 logged in `server.log`.
 
+The file a first start writes today:
+
+```toml
+[appearance]
+  theme = "default"
+  status_bar_clock = "on"
+  cursor_shape = "block"
+  cursor_blink = "off"
+
+[panes]
+  pane_number_timeout = "2s"
+  double_click_zoom = "on"
+  confirm_close_pane = "on"
+
+[layout]
+  keyboard_resize_step = "2"
+  automatic_window_names = "on"
+
+[session]
+  confirm_shutdown = "on"
+
+[copy]
+  copy_key = "ctrl-y"
+
+[dropdown]
+  height = "30%"
+  side_margin = "10%"
+```
+
+Every value is a string. qmm writes the canonical IDs shown and still accepts
+the legacy labels older releases wrote (`On`/`Off`, `Ctrl-Y`, `4 cells`, …)
+for non-theme settings. Change values in `Ctrl-a s` and qmm saves the file for
+you, or edit it by hand and press `r` / `Ctrl-r` in settings to apply the
+edits live. The drop-down height accepts `20%`–`70%` and its side margin
+`0%`–`25%`; `keyboard_resize_step` accepts `1`, `2`, or `4` cells, and
+`pane_number_timeout` accepts `2s`, `1s`, or `5s`.
+
 Layouts persist in `layouts.toml` in the same directory as `config.toml`
 (including when `QMM_CONFIG` points elsewhere) with `0600` permissions and
 atomic writes. See [usage](usage.md#saved-layouts).

@@ -25,20 +25,21 @@ with everything intact. One binary, auto-managed config, help on demand.
 
 ## Demo
 
-![qmm demo: multi-pane, multi-window and floating zoom](assets/demo.gif)
+![qmm demo: multi-pane, multi-window, floating zoom, drop-down panel](assets/demo.gif)
 
-36s, all live: `htop` left, log tail top-right, `cmatrix -r` bottom-right (zoomed with `Ctrl-a z`), second window via `Ctrl-a c`, switch with `Ctrl-a n/p`, detach with `Ctrl-a d`.
+30s, all live: `htop` left, colored log tail top-right, character rain bottom-right — `Ctrl-a q` + `2` jumps panes, `Ctrl-a z` zooms/restores, ``Ctrl-a ` `` drops the panel down, `Ctrl-a c` opens a second `htop` window (`Ctrl-a p` back), `Ctrl-a x` on `htop` shows the close-pane confirmation (cancelled), `Ctrl-a d` detaches and reattaches.
 
 ## Highlights ✨
 
 * 📦 **One binary, zero setup** — install, run `qmm`, you're in.
 * 🔌 **Session stays alive** — `Ctrl-a d` detaches, `qmm attach` restores.
-* 🖱️ **Mouse + keyboard** — click focus, double-click zoom, drag dividers/tabs, right-drag to move panes.
+* 🖱️ **Mouse + keyboard** — click focus, double-click zoom, drag dividers/tabs, right-drag to move panes, pinned `[+]` opens a window.
 * 🔍 **Floating zoom** — `Ctrl-a z` centers the pane with `Z` flag, toggle restores.
+* ⬇️ **Drop-down panel** — ``Ctrl-a ` `` summons a session-wide drawer (30% of the height by default); the same shell waits in every window.
 * 🗂️ **Windows with context** — `*` active, auto-name, `c/n/p/0-9/l`.
 * 📐 **Layouts you keep** — `Ctrl-a L` save/restore window tree + commands.
 * ❄️ **Freeze** — `Ctrl-a f` locks input, output keeps flowing.
-* 📋 **Copy lots, paste any** — `Ctrl-a [` vim mode + mouse drag, `Ctrl-Y` copy, `Ctrl-a ]` / `=` paste.
+* 📋 **Copy lots, paste any** — `Ctrl-a [` vim mode + mouse drag, `Ctrl-Y` copy, `Ctrl-a ]` / `=` paste; host pastes are bracketed-aware and CRLF-safe.
 * 🎨 **True color + themes** — 16/256/RGB, 30+ themes, `Default (terminal)` for classic.
 * ⚙️ **Never memorize — `Ctrl-a ?`** — categorized in-app cheatsheet for every pane/window/layout/mouse key, plus `Ctrl-a s` tunable settings.
 * 👥 **Multi-client** — smallest wins, overlays stay per-client.
@@ -78,7 +79,7 @@ Your first minute (`Ctrl-a` = prefix, press-release then next key):
 1. `Ctrl-a |` / `-` split, new pane takes focus.
 2. `Ctrl-a c`, then `Ctrl-a n` / `p` for windows.
 3. `Ctrl-a q` + number jumps to pane.
-4. `Ctrl-a z` floats/restores, `Ctrl-a [` + `v`/`y` copies.
+4. `Ctrl-a z` floats/restores, `` Ctrl-a ` `` drops the panel down, `Ctrl-a [` + `v`/`y` copies.
 5. `Ctrl-a d`, then `qmm attach` — all still there.
 
 ## Docs
@@ -94,6 +95,6 @@ Details moved out of this front page:
 
 ## Current scope
 
-Early and intentionally small: Linux-focused, line-oriented scrollback (no alt-screen history), small TOML config, no plugins.
+Early and intentionally small: Linux-focused, reflowable line scrollback (no alt-screen history), small TOML config, no plugins.
 
 One binary you can understand at a glance.

@@ -97,6 +97,15 @@ prefix. A different Ctrl-arrow works in the same repeat window; any other
 key, a new prefix, or the timeout ends it and returns Ctrl-arrow input to
 the pane.
 
+Keys that are not qmm chords reach the focused app in the dialect that app
+negotiated: the client sends structured key events (key plus modifiers) and
+the server re-encodes each one for the pane's modes — application cursor
+keys, xterm `modifyOtherKeys`, or the Kitty keyboard protocol (CSI-u) —
+falling back to legacy byte sequences for apps that asked for none of them.
+Modified chords such as `Ctrl-Shift-←` or `Ctrl-Enter` therefore reach apps
+that opted in instead of collapsing to the plain key; qmm's own chords
+(prefix keys, the copy key) are still intercepted before encoding.
+
 ## Help and settings, right where you work
 
 `Ctrl-a` `?` opens a categorized, color-coded cheatsheet for pane, window,
@@ -209,11 +218,12 @@ it like shell history.
 ## Scrollback and vim-style copy mode
 
 `Ctrl-a` `[` opens copy mode inside the active pane: a view of that pane's
-scrollback (2,000 lines per pane) plus its current screen, drawn in the pane's
-own rectangle. The view opens on the pane's cursor — the line you were typing
-at — with the bottom of the buffer in view, so the live screen maps onto the
-pane exactly as you left it. The other panes and dividers stay visible and
-live, and the view follows the pane when the layout changes. Instead of
+scrollback (up to 2,000 lines per pane at the current width) plus its current
+screen, drawn in the pane's own rectangle. The view opens on the pane's
+cursor — the line you were typing at — with the bottom of the buffer in
+view, so the live screen maps onto the pane exactly as you left it. The
+other panes and dividers stay visible and live, and the view follows the
+pane when the layout changes. Instead of
 stacking a second status line under the pane, the copy status line takes over
 the bottom status-bar row in its own color, so the pane keeps every row for
 scrollback. Movement is vim-style, and the view belongs only to the attached
@@ -269,10 +279,31 @@ terminal ignores OSC 52. To paste an older copy, press `Ctrl-a` `=`, move with
 The picker shows line breaks as ↵ and pastes the original text. Pasting an
 older entry keeps the latest copy ready on `Ctrl-a` `]`.
 
+Pasting from the host terminal (its own paste shortcut, e.g. `Ctrl-Shift-V`)
+also lands in the active pane, delivered as one paste rather than typed key
+by key. Line endings are normalized on the way in: CRLF and standalone LF
+both become a single CR, so a Windows clipboard never yields doubled blank
+lines. When the app in the pane has enabled bracketed paste (DEC mode 2004 —
+most shells and editors do), qmm wraps the paste in the
+`ESC[200~`/`ESC[201~` markers, including `Ctrl-a` `]` and `Ctrl-a` `=` pastes,
+and strips any markers embedded in the pasted text so it cannot break out of
+the envelope. A paste that arrives while a modal overlay owns the keyboard
+(help, settings, a menu, copy mode, a confirmation) is swallowed rather than
+leaking into the pane underneath, and pastes into a frozen window are dropped.
+
 Scrollback is line-oriented: ordinary shell output is captured as it scrolls
 off the top, while alternate-screen applications (vim, less, top) are not
-added to the history. The mouse wheel scrolls copy mode; wheel-up enters it
-from a live pane and wheel-down at the bottom closes it.
+added to the history. When a pane changes width — terminal resize, divider
+drag, detach and reattach at a different size, or a smaller second client
+attaching — the main screen and its scrollback **reflow**: soft-wrapped lines
+join up and rewrap at the new width instead of truncating, the cursor follows
+its text, and growing back to the old width restores the original wrapping.
+The alternate screen does not reflow; it is cropped or padded and the app
+redraws itself at the new size. Double-width glyphs (CJK and other full-width
+runes) occupy two terminal cells in the live screen, scrollback, selection,
+and copying, and stay intact across edits and resizes. The mouse wheel
+scrolls copy mode; wheel-up enters it from a live pane and wheel-down at the
+bottom closes it.
 
 ### Mouse shortcuts
 
@@ -319,9 +350,11 @@ before: click to focus, double-click to zoom.
 ## Deliberate shutdown
 
 `Ctrl-a` `x` closes an idle shell pane immediately. When a foreground process is
-detected in the active pane and **Confirm close pane** is on (the default),
+detected in the active pane and **Confirm close pane** is on (the default;
+`confirm_close_pane` under `[panes]` in `config.toml`),
 `Ctrl-a` `x` opens a local confirmation modal showing the detected foreground
-process; background or suspended shell jobs are not inspected. If the active
+process; background or suspended shell jobs are not inspected. Press `y` or
+Enter to close the pane; `n`, `q`, `Esc`, or `Ctrl-c` cancels. If the active
 pane is the last pane in the session and is idle (or **Confirm close pane** is
 off), `Ctrl-a` `x` falls back to the `Ctrl-a` `&` shutdown flow.
 

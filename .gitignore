@@ -1,4 +1,5 @@
 /qmm
 /qmm-*
+__pycache__/
 /dist/
 *.log
