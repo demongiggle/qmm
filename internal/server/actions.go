@@ -148,7 +148,16 @@ func (s *Server) focusAt(x, y int) {
 }
 
 func (s *Server) selectWindow(number int) {
-	if s.sess.windows.activate(s.sess.windowAt(number)) {
+	if s.sess == nil {
+		return
+	}
+	win := s.sess.windowAt(number)
+	if win == nil {
+		return
+	}
+	changed := s.sess.windows.activate(win)
+	hidden := s.hideDropdown()
+	if changed || hidden {
 		s.broadcast()
 	}
 }
@@ -295,12 +304,14 @@ func (s *Server) togglePaneZoom(paneID int) {
 
 func (s *Server) cycleWindow(delta int) {
 	if s.sess.windows.cycle(delta) {
+		s.hideDropdown()
 		s.broadcast()
 	}
 }
 
 func (s *Server) lastWindow() {
 	if s.sess.windows.activate(s.sess.windows.last) {
+		s.hideDropdown()
 		s.broadcast()
 	}
 }

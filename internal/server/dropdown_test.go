@@ -124,14 +124,18 @@ func TestDropdownComposeCoversLayoutAndZoom(t *testing.T) {
 		t.Fatalf("frame missing drop-down content or label:\n%s", text)
 	}
 
-	// Hit targets must expose ONLY the drop-down inner rect and hide tabs/splitters/[+].
+	// Hit targets must expose ONLY the drop-down inner rect and hide splitters/[+],
+	// while preserving status-bar window tabs so mouse tab clicks can switch windows.
 	if len(f.Panes) != 1 || f.Panes[0].ID != p.id ||
 		f.Panes[0].X != inner.X || f.Panes[0].Y != inner.Y || f.Panes[0].W != inner.W || f.Panes[0].H != inner.H {
 		t.Fatalf("frame.Panes = %+v, want single dropdown inner rect %+v", f.Panes, inner)
 	}
-	if len(f.Splitters) != 0 || len(f.Tabs) != 0 || f.HasNewWindowButton {
-		t.Fatalf("dropdown frame leaked background hit targets: splitters=%d tabs=%d newWin=%v",
-			len(f.Splitters), len(f.Tabs), f.HasNewWindowButton)
+	if len(f.Splitters) != 0 || f.HasNewWindowButton {
+		t.Fatalf("dropdown frame leaked background hit targets: splitters=%d newWin=%v",
+			len(f.Splitters), f.HasNewWindowButton)
+	}
+	if len(f.Tabs) != len(s.sess.windows.ordered) {
+		t.Fatalf("dropdown frame tabs = %d, want %d", len(f.Tabs), len(s.sess.windows.ordered))
 	}
 	if !f.CursorVisible || f.CursorX < inner.X || f.CursorX >= inner.Right() || f.CursorY < inner.Y || f.CursorY >= inner.Bottom() {
 		t.Fatalf("cursor (%d,%d, visible=%v) outside dropdown inner rect %+v", f.CursorX, f.CursorY, f.CursorVisible, inner)
@@ -169,11 +173,11 @@ func TestDropdownModalFocusIsolation(t *testing.T) {
 		t.Fatalf("dropdown pane received %q, want %q", got, "hello pasted\x01")
 	}
 
-	// Window/pane/layout prefix commands are blocked while open.
+	// Non-switching window/pane/layout prefix commands are blocked while open.
 	origWin := s.activeWindow()
 	origActivePane := origWin.activePane
 	origPaneCount := origWin.tree.Len()
-	for _, seq := range []string{"c", "n", "p", "l", "1", "|", "-", "o", "q", "m", "x", "z", "f", "L", "S"} {
+	for _, seq := range []string{"c", "|", "-", "o", "q", "m", "x", "z", "f", "L", "S", "\x1b[1;2C", "\x1b[1;2D"} {
 		fireBinding(s, c, seq)
 	}
 	if s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.tree.Len() != origPaneCount {
@@ -184,14 +188,14 @@ func TestDropdownModalFocusIsolation(t *testing.T) {
 			origWin.zoomed, origWin.frozen, c.displayPanesOpen, c.paneMove != nil, c.menu)
 	}
 
-	// Pointer actions targeting underlying windows/panes/tabs are swallowed.
+	// Non-switching pointer actions targeting underlying panes/splitters/tabs are swallowed.
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: 60, Y: 15}})
-	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectWindow{Index: 1}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionNewWindow{}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionTogglePaneZoom{PaneID: 1}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionDragStart{Splitter: 0}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWindowDragStart{Index: 0, Slot: 1}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: 0, Y: 15}}) // outside dropdown
-	if s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.zoomed || c.drag != nil || c.selection != nil {
+	if s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.zoomed || c.drag != nil || c.windowDrag != nil || c.selection != nil {
 		t.Fatalf("pointer actions outside dropdown affected underlying state or started out-of-bounds selection")
 	}
 
@@ -251,6 +255,198 @@ func TestDropdownModalFocusIsolation(t *testing.T) {
 	s.handleInput(c, []byte("back"))
 	if got := readFileString(t, basePtmx); got != "back" {
 		t.Fatalf("underlying pane got %q after hide, want %q", got, "back")
+	}
+}
+
+func TestDropdownWindowSwitchHidesPanel(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+
+	w0 := s.activeWindow()
+	w0Ptmx, err := os.CreateTemp(t.TempDir(), "w0-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w0Ptmx.Close()
+	s.sess.panes[w0.activePane].ptmx = w0Ptmx
+
+	w1Ptmx, err := os.CreateTemp(t.TempDir(), "w1-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w1Ptmx.Close()
+	w1Pane := &pane{id: 99, ptmx: w1Ptmx, vt: vt10x.New(vt10x.WithSize(80, 23))}
+	s.sess.panes[99] = w1Pane
+	w1 := &window{tree: layout.New(99), activePane: 99, name: "win1"}
+	s.sess.windows.insert(1, w1)
+
+	dropPane, _ := attachTestDropdownPane(t, s, "drop-content")
+	reopen := func() {
+		t.Helper()
+		s.sess.dropdown.open = true
+		s.needFull = true
+		s.broadcast()
+		if !s.dropdownOpen() {
+			t.Fatal("expected dropdown to be open")
+		}
+	}
+
+	// Keyboard: Ctrl-a n (structured KeyEvent) switches to window 1, hides dropdown,
+	// keeps pane alive, and routes subsequent typing to window 1.
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'n'}})
+	if s.dropdownOpen() {
+		t.Fatal("Ctrl-a n should hide dropdown after switching window")
+	}
+	if s.activeWindow() != w1 {
+		t.Fatalf("active window after Ctrl-a n = %v, want win1", s.activeWindow())
+	}
+	if s.sess.dropdown.pane != dropPane {
+		t.Fatal("switching window must keep dropdown pane alive")
+	}
+	if strings.Contains(frameText(*c.frame), "Drop-down") || strings.Contains(frameText(*peer.frame), "Drop-down") {
+		t.Fatal("dropdown still rendered on client or peer after window switch")
+	}
+	s.handleInput(c, []byte("to-w1"))
+	if got := readFileString(t, w1Ptmx); got != "to-w1" {
+		t.Fatalf("win1 got %q after switch, want %q", got, "to-w1")
+	}
+
+	// Keyboard: Ctrl-a p switches back to window 0 and hides dropdown.
+	reopen()
+	s.handleInput(c, []byte{0x01, 'p'})
+	if s.dropdownOpen() || s.activeWindow() != w0 {
+		t.Fatalf("Ctrl-a p: open=%v win=%v, want closed + win0", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Keyboard: Ctrl-a l switches to last window (window 1) and hides dropdown.
+	reopen()
+	s.handleInput(c, []byte{0x01, 'l'})
+	if s.dropdownOpen() || s.activeWindow() != w1 {
+		t.Fatalf("Ctrl-a l: open=%v win=%v, want closed + win1", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Keyboard: Ctrl-a 0 jumps to window 0 and hides dropdown.
+	reopen()
+	s.handleInput(c, []byte{0x01, '0'})
+	if s.dropdownOpen() || s.activeWindow() != w0 {
+		t.Fatalf("Ctrl-a 0: open=%v win=%v, want closed + win0", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Keyboard: Ctrl-a 0 on already-active window 0 hides dropdown and returns focus to window 0.
+	reopen()
+	s.handleInput(c, []byte{0x01, '0'})
+	if s.dropdownOpen() || s.activeWindow() != w0 {
+		t.Fatalf("Ctrl-a 0 on active window: open=%v win=%v, want closed + win0", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Keyboard: invalid window number keeps dropdown open.
+	reopen()
+	s.handleInput(c, []byte{0x01, '9'})
+	if !s.dropdownOpen() || s.activeWindow() != w0 {
+		t.Fatalf("Ctrl-a 9 (invalid): open=%v win=%v, want open + win0", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Mouse tab click (ActionSelectWindow) switches window, hides dropdown, and
+	// clears dropdown mouse selection / peer dropdown copy mode.
+	_, inner := s.dropdownRects()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
+	s.handleClientMessage(clientMsg{cli: peer, msg: protocol.ActionWheel{Delta: -1}})
+	if c.selection == nil || peer.copyMode == nil || !peer.copyMode.open {
+		t.Fatalf("expected active selection and peer copy mode before switch")
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectWindow{Index: 1}})
+	if s.dropdownOpen() || s.activeWindow() != w1 {
+		t.Fatalf("ActionSelectWindow(1): open=%v win=%v, want closed + win1", s.dropdownOpen(), s.activeWindow())
+	}
+	if c.selection != nil {
+		t.Fatal("dropdown selection was not cleared on window switch")
+	}
+	if peer.copyMode != nil && peer.copyMode.open {
+		t.Fatal("peer dropdown copy mode was not closed on window switch")
+	}
+
+	// Mouse tab click on already-active window also hides dropdown; invalid index does not.
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectWindow{Index: 99}})
+	if !s.dropdownOpen() || s.activeWindow() != w1 {
+		t.Fatalf("ActionSelectWindow(99): open=%v win=%v, want open + win1", s.dropdownOpen(), s.activeWindow())
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectWindow{Index: 1}})
+	if s.dropdownOpen() || s.activeWindow() != w1 {
+		t.Fatalf("ActionSelectWindow(1) on active window: open=%v win=%v, want closed + win1", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Protocol ActionNextWindow / ActionPrevWindow also switch and hide dropdown.
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionPrevWindow{}})
+	if s.dropdownOpen() || s.activeWindow() != w0 {
+		t.Fatalf("ActionPrevWindow: open=%v win=%v, want closed + win0", s.dropdownOpen(), s.activeWindow())
+	}
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionNextWindow{}})
+	if s.dropdownOpen() || s.activeWindow() != w1 {
+		t.Fatalf("ActionNextWindow: open=%v win=%v, want closed + win1", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Multi-digit window goto: add window 10 so "1" is ambiguous; Esc keeps
+	// dropdown open, while "1" then "0" switches to window 10 and hides dropdown.
+	w10Pane := &pane{id: 100, vt: vt10x.New(vt10x.WithSize(80, 23))}
+	s.sess.panes[100] = w10Pane
+	w10 := &window{tree: layout.New(100), activePane: 100, name: "win10"}
+	s.sess.windows.insert(10, w10)
+	s.selectWindow(0)
+	reopen()
+	s.handleInput(c, []byte{0x01, '1'})
+	if !c.windowGotoOpen || !s.dropdownOpen() {
+		t.Fatalf("ambiguous Ctrl-a 1 should stay open awaiting second digit: goto=%v dropdown=%v", c.windowGotoOpen, s.dropdownOpen())
+	}
+	s.handleInput(c, []byte{0x1b})
+	if c.windowGotoOpen || !s.dropdownOpen() || s.activeWindow() != w0 {
+		t.Fatalf("Esc during window goto should cancel without hiding dropdown: goto=%v dropdown=%v win=%v", c.windowGotoOpen, s.dropdownOpen(), s.activeWindow())
+	}
+	s.handleInput(c, []byte{0x01, '1'})
+	s.handleInput(c, []byte{'0'})
+	if s.dropdownOpen() || s.activeWindow() != w10 {
+		t.Fatalf("Ctrl-a 1 0: open=%v win=%v, want closed + win10", s.dropdownOpen(), s.activeWindow())
+	}
+
+	// Frozen windows: switching away from a frozen window or onto a frozen window
+	// hides the dropdown cleanly.
+	w0.frozen = true
+	s.selectWindow(0)
+	reopen()
+	s.handleInput(c, []byte{0x01, 'n'})
+	if s.dropdownOpen() || s.activeWindow() != w1 || !w0.frozen {
+		t.Fatalf("switch off frozen window: open=%v win=%v w0.frozen=%v", s.dropdownOpen(), s.activeWindow(), w0.frozen)
+	}
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectWindow{Index: 0}})
+	if s.dropdownOpen() || s.activeWindow() != w0 || !w0.frozen {
+		t.Fatalf("switch onto frozen window: open=%v win=%v w0.frozen=%v", s.dropdownOpen(), s.activeWindow(), w0.frozen)
+	}
+}
+
+func TestDropdownNoOpWindowSwitchKeepsPanelOpen(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	attachTestDropdownPane(t, s, "only-one-window")
+	s.sess.dropdown.open = true
+	s.broadcast()
+
+	// With only one window and no last window, n / p / l cannot switch and must
+	// leave the drop-down panel open.
+	for _, seq := range []string{"n", "p", "l"} {
+		fireBinding(s, c, seq)
+		if !s.dropdownOpen() {
+			t.Fatalf("prefix+%s with single window should not hide dropdown", seq)
+		}
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionNextWindow{}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionPrevWindow{}})
+	if !s.dropdownOpen() {
+		t.Fatal("ActionNextWindow/ActionPrevWindow with single window should not hide dropdown")
 	}
 }
 
@@ -399,11 +595,32 @@ func TestDropdownPersistsAcrossWindowsAndIgnoresShutdown(t *testing.T) {
 	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
 	tc.waitForFrame(func(f protocol.Frame) bool {
 		txt := frameText(f)
-		return strings.Contains(txt, "Drop-down") && strings.Contains(txt, "DROPDOWN_PERSIST_OK")
+		return strings.Contains(txt, "Drop-down") && strings.Contains(txt, "DROPDOWN_PERSIST_OK") && len(f.Tabs) == 2
 	})
 
-	// Start a foreground process inside the drop-down panel, hide it, and exit both regular windows.
+	// Switching windows via keyboard while drop-down is open hides the panel and switches to window 0.
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, 'p'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return !strings.Contains(frameText(f), "Drop-down") && len(f.Tabs) == 2 && f.Tabs[0].Active
+	})
+
+	// Reopen drop-down on window 0, then switch to window 1 via mouse tab click (ActionSelectWindow).
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		txt := frameText(f)
+		return strings.Contains(txt, "Drop-down") && strings.Contains(txt, "DROPDOWN_PERSIST_OK") && len(f.Tabs) == 2
+	})
+	_ = tc.codec.Send(protocol.ActionSelectWindow{Index: 1})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return !strings.Contains(frameText(f), "Drop-down") && len(f.Tabs) == 2 && f.Tabs[1].Active
+	})
+
+	// Reopen drop-down, start a foreground process inside it, hide it, and exit both regular windows.
 	// Server must exit cleanly without blocking on the drop-down process.
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return strings.Contains(frameText(f), "Drop-down")
+	})
 	_ = tc.codec.Send(protocol.Input{Data: []byte("sleep 300\n")})
 	time.Sleep(100 * time.Millisecond)
 	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})

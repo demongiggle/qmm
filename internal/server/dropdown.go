@@ -79,15 +79,24 @@ func (s *Server) relayoutDropdown() {
 	resizePane(s.sess.dropdown.pane, max(1, inner.W), max(1, inner.H))
 }
 
+// hideDropdown hides the drop-down panel while keeping its shell alive. It
+// reports whether the panel was open.
+func (s *Server) hideDropdown() bool {
+	if s == nil || s.sess == nil || !s.sess.dropdown.open {
+		return false
+	}
+	s.sess.dropdown.open = false
+	s.needFull = true
+	return true
+}
+
 // toggleDropdown shows or hides the session-wide drop-down panel. The panel's
 // shell is lazily spawned on first open and kept alive while hidden.
 func (s *Server) toggleDropdown(c *clientConn) {
 	if s.sess == nil {
 		return
 	}
-	if s.sess.dropdown.open {
-		s.sess.dropdown.open = false
-		s.needFull = true
+	if s.hideDropdown() {
 		s.broadcast()
 		return
 	}
@@ -135,25 +144,27 @@ func (c *clientConn) cancelDropdownBackgroundInteractions() {
 }
 
 // dropdownAllowedBinding reports which prefix chords remain active while the
-// drop-down panel has focus. Window, split, and layout-editing commands are
+// drop-down panel has focus. Window-switching bindings pass through (and hide
+// the panel on switch); split, creation, and layout-editing commands remain
 // blocked until the panel is hidden.
 func dropdownAllowedBinding(seq string) bool {
 	switch seq {
-	case "`", "\x01", "[", "]", "=", "s", "?", "d", "&":
+	case "`", "\x01", "[", "]", "=", "s", "?", "d", "&", "n", "p", "l":
 		return true
 	}
-	return false
+	return len(seq) == 1 && seq[0] >= '0' && seq[0] <= '9'
 }
 
 // dropdownConsumesAction blocks pointer and multiplexer actions that would act
-// on underlying windows or panes while the drop-down panel is open. Only wheel
-// scrolling and mouse text selection inside the panel pass through.
+// on underlying panes or edit layouts while the drop-down panel is open. Wheel
+// scrolling, mouse text selection inside the panel, and window switching pass
+// through.
 func (s *Server) dropdownConsumesAction(c *clientConn, action any) bool {
 	if !s.dropdownOpen() {
 		return false
 	}
 	switch msg := action.(type) {
-	case protocol.ActionWheel:
+	case protocol.ActionWheel, protocol.ActionSelectWindow, protocol.ActionNextWindow, protocol.ActionPrevWindow:
 		return false
 	case protocol.ActionSelectStart:
 		_, inner := s.dropdownRects()
@@ -166,7 +177,8 @@ func (s *Server) dropdownConsumesAction(c *clientConn, action any) bool {
 }
 
 // drawDropdown paints the 3-sided top-attached drop-down panel over the base
-// layout and replaces frame hit targets so mouse events only reach the panel.
+// layout and restricts pane hit targets to the panel while keeping status-bar
+// window tabs clickable for switching windows.
 func (c *compositor) drawDropdown(frame *protocol.Frame, setCell func(x, y int, ch rune, fg, bg int32, style uint8), setPaneCell copyCellSetter, s *session, opts *settingsState, area layout.Rect) {
 	p := s.dropdown.pane
 	if !s.dropdown.open || p == nil {
@@ -215,7 +227,6 @@ func (c *compositor) drawDropdown(frame *protocol.Frame, setCell func(x, y int, 
 	}
 
 	frame.Splitters = nil
-	frame.Tabs = nil
 	frame.HasNewWindowButton = false
 	frame.NewWindowStart, frame.NewWindowEnd = 0, 0
 	frame.Panes = []protocol.PaneRect{{
