@@ -104,6 +104,10 @@ type ActionSelectWindow struct {
 // ActionNewWindow opens a new window.
 type ActionNewWindow struct{}
 
+// ActionSplitAuto splits the active pane; the server picks the direction
+// from the pane's aspect ratio (taller than wide splits top/bottom).
+type ActionSplitAuto struct{}
+
 // ActionSplit splits the active pane (Vertical: divider is a vertical line).
 type ActionSplit struct {
 	Vertical bool
@@ -300,6 +304,13 @@ type Frame struct {
 	HasNewWindowButton bool
 	NewWindowStart     int
 	NewWindowEnd       int
+	// HasSplitPaneButton reports a clickable "[⧉]" split-pane button pinned
+	// on the status row just left of the new-window button. SplitPaneStart/End
+	// is its inclusive-exclusive column range. Older servers omit it; older
+	// clients ignore it.
+	HasSplitPaneButton bool
+	SplitPaneStart     int
+	SplitPaneEnd       int
 }
 
 // Notice is a transient message for the client to surface (e.g. ring the bell).

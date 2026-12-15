@@ -396,15 +396,23 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	if frozen {
 		baseReserve = len([]rune(frozenHint)) + 1
 	}
+	const splitPaneLabel = "[⧉]"
 	const newWindowLabel = "[+]"
 	newWindowWidth := len([]rune(newWindowLabel))
+	splitPaneWidth := len([]rune(splitPaneLabel))
 	// Pinned-right [+] button: one gap cell plus the label, kept clear of
 	// the clock/frozen reserve. Tabs truncate first; the button hides when
 	// even it no longer fits.
 	wantNewWindow := cols-baseReserve >= newWindowWidth+1 && cols > 0 && rows > 0
+	// The split-pane button sits one gap cell left of the new-window
+	// button; it hides before [+] does when the row runs out of room.
+	wantSplitPane := wantNewWindow && cols-baseReserve >= newWindowWidth+1+splitPaneWidth+1
 	tabLimit := cols - baseReserve
 	if wantNewWindow {
 		tabLimit -= newWindowWidth + 1
+	}
+	if wantSplitPane {
+		tabLimit -= splitPaneWidth + 1
 	}
 	if tabLimit < 0 {
 		tabLimit = 0
@@ -474,6 +482,20 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	if mv != nil {
 		drawMovePaneStatusHint(frame, setCell, cols, rows, mv, s, showClock, bar)
 	}
+	// Pinned-right [⧉] button: one gap cell plus the label, immediately
+	// left of the [+] button. Hidden when even it no longer fits.
+	if wantSplitPane {
+		buttonEnd := cols - baseReserve - newWindowWidth - 1
+		buttonStart := buttonEnd - splitPaneWidth
+		if buttonStart >= 0 && buttonEnd <= cols {
+			for i, r := range []rune(splitPaneLabel) {
+				setCell(buttonStart+i, sbY, r, c.chrome.activeFG, activeColor, protocol.StyleBold)
+			}
+			frame.HasSplitPaneButton = true
+			frame.SplitPaneStart = buttonStart
+			frame.SplitPaneEnd = buttonEnd
+		}
+	}
 	if wantNewWindow {
 		buttonEnd := cols - baseReserve
 		buttonStart := buttonEnd - newWindowWidth
@@ -489,6 +511,9 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	totalReserve := baseReserve
 	if wantNewWindow {
 		totalReserve += newWindowWidth + 1
+	}
+	if wantSplitPane {
+		totalReserve += splitPaneWidth + 1
 	}
 	if c.windowDrag != nil && c.menu == menuNone && !c.confirmOpen && !c.configWarningOpen && !c.displayPanesOpen {
 		if marker, ok := windowDragMarkerX(c.windowDrag.slot, frame.Tabs, cols, totalReserve); ok {

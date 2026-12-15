@@ -265,6 +265,14 @@ func testFrameWithNewWindow(cols, rows int) protocol.Frame {
 	return f
 }
 
+func testFrameWithSplitButton(cols, rows int) protocol.Frame {
+	f := testFrameWithNewWindow(cols, rows)
+	f.HasSplitPaneButton = true
+	f.SplitPaneStart = cols - 7
+	f.SplitPaneEnd = cols - 4
+	return f
+}
+
 func TestNewWindowButtonClickCreatesWindow(t *testing.T) {
 	f := newMouseFixture(t, 80, 24, testFrameWithNewWindow(80, 24))
 	f.press(78, 23)
@@ -294,6 +302,47 @@ func TestNewWindowButtonReleaseOffCancels(t *testing.T) {
 	case msg := <-f.msgs:
 		t.Fatalf("release off [+] should send nothing, got %#v", msg)
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSplitPaneButtonClickSplits(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrameWithSplitButton(80, 24))
+	f.press(74, 23)
+	f.release(74, 23)
+	if msg, ok := f.nextAction().(protocol.ActionSplitAuto); !ok {
+		t.Fatalf("expected ActionSplitAuto, got %#v", msg)
+	}
+}
+
+func TestSplitPaneButtonDragOffCancels(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrameWithSplitButton(80, 24))
+	f.press(74, 23)
+	f.dragTo(10, 23) // slide onto a tab: must not arm a tab drag
+	f.release(10, 23)
+	select {
+	case msg := <-f.msgs:
+		t.Fatalf("drag off [⧉] should send nothing, got %#v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSplitPaneButtonReleaseOffCancels(t *testing.T) {
+	f := newMouseFixture(t, 80, 24, testFrameWithSplitButton(80, 24))
+	f.press(74, 23)
+	f.release(10, 23)
+	select {
+	case msg := <-f.msgs:
+		t.Fatalf("release off [⧉] should send nothing, got %#v", msg)
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSplitPaneButtonIsNotMoveTarget(t *testing.T) {
+	frame := testFrameWithSplitButton(80, 24)
+	fx := newMouseFixture(t, 80, 24, frame)
+	fx.attach.paneMove = &paneMoveGesture{paneID: 1, anchorX: 5, anchorY: 5, previewing: false, panes: frame.Panes}
+	if got := fx.attach.paneMoveTarget(74, 23); got.window != protocol.MoveTargetNone {
+		t.Fatalf("[⧉] must never be a move target, got %+v", got)
 	}
 }
 

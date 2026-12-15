@@ -27,6 +27,10 @@ func (a actionTarget) Split(vertical bool) {
 	a.s.splitActive(axis)
 }
 
+func (a actionTarget) SplitAuto() {
+	a.s.splitAuto()
+}
+
 func (a actionTarget) KillPane() {
 	a.s.requestKillActivePane(a.c)
 }

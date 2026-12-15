@@ -48,6 +48,7 @@ QMM_SOCKET_DIR=$(mktemp -d) script -qec ./qmm /tmp/qmm.log
 - [ ] double-click a pane zooms it; double-click the floating pane restores the split
 - [ ] ``Ctrl-a ` `` opens the drop-down panel (top drawer, 30% height with side margins): type `date` in it, hide it with ``Ctrl-a ` ``, `Ctrl-a c` to another window, reopen — same shell, cwd, and scrollback; while open, typing, paste, and clicks never reach the panes underneath, and exiting its shell hides it so the next toggle spawns a fresh one
 - [ ] click the pinned-right `[+]` in the status bar: a new window opens and takes focus (the button is hidden on very narrow terminals)
+- [ ] click the pinned-right `[⧉]` button just left of `[+]` in the status bar: the active pane splits (stacked top/bottom when taller than wide, else side-by-side) and the new pane takes focus
 - [ ] click a pane to focus it; click a window name in the status bar to switch windows
 - [ ] drag a status-bar tab: an insertion marker appears only on that client, the drop reorders the tabs, and a plain click still switches windows
 - [ ] drag a border: the pane resizes live and stays after detach/reattach

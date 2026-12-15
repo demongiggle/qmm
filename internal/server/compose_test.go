@@ -664,3 +664,55 @@ func TestStatusBarHidesNewWindowButtonWhenNarrow(t *testing.T) {
 		t.Fatalf("[+] should hide on narrow bar, got %+v", f)
 	}
 }
+
+func TestStatusBarShowsSplitPaneButtonLeftOfNewWindowButton(t *testing.T) {
+	s := newTestSession()
+	comp := &clientView{}
+	f := comp.compose(s, 80, 24, true)
+	if !f.HasSplitPaneButton {
+		t.Fatal("status bar missing [⧉] split-pane button")
+	}
+	if f.SplitPaneEnd-f.SplitPaneStart != 3 {
+		t.Fatalf("[⧉] width = %d, want 3", f.SplitPaneEnd-f.SplitPaneStart)
+	}
+	if !f.HasNewWindowButton {
+		t.Fatal("[+] should be shown alongside [⧉]")
+	}
+	// One gap cell between the buttons: [⧉] ends where [+] starts minus 1.
+	if f.SplitPaneEnd != f.NewWindowStart-1 {
+		t.Fatalf("[⧉] end = %d, want %d (one gap before [+] at %d)", f.SplitPaneEnd, f.NewWindowStart-1, f.NewWindowStart)
+	}
+	for x, want := range map[int]rune{f.SplitPaneStart: '[', f.SplitPaneStart + 1: '⧉', f.SplitPaneStart + 2: ']'} {
+		if got := cellAt(f, x, 23).Ch; got != want {
+			t.Fatalf("[⧉] cell %d = %q, want %q", x, got, want)
+		}
+	}
+	// Tabs must end before the [⧉] gap.
+	for _, tab := range f.Tabs {
+		if tab.End > f.SplitPaneStart-1 {
+			t.Fatalf("tab %+v overlaps [⧉] button at %d", tab, f.SplitPaneStart)
+		}
+	}
+}
+
+func TestStatusBarButtonsFitAtMinCols(t *testing.T) {
+	s := newTestSession()
+	comp := &clientView{}
+	// The narrowest supported width still fits the clock (reserve 10) plus
+	// both 4-cell buttons, so both are drawn side by side.
+	f := comp.compose(s, minCols, 24, true)
+	if !f.HasNewWindowButton {
+		t.Fatalf("[+] should show at %d cols, got %+v", minCols, f)
+	}
+	if !f.HasSplitPaneButton {
+		t.Fatalf("[⧉] should show at %d cols, got %+v", minCols, f)
+	}
+	if f.SplitPaneEnd != f.NewWindowStart-1 {
+		t.Fatalf("[⧉] end = %d, want one gap before [+] at %d", f.SplitPaneEnd, f.NewWindowStart)
+	}
+	for _, tab := range f.Tabs {
+		if tab.End > f.SplitPaneStart-1 {
+			t.Fatalf("tab %+v overlaps [⧉] button at %d", tab, f.SplitPaneStart)
+		}
+	}
+}

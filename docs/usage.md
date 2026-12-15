@@ -313,7 +313,10 @@ bottom closes it.
 Click a pane to focus it; double-click a pane to float it above the split as a
 centered zoom overlay, or double-click the floating pane to restore the
 layout. Click a window name in the status bar to switch windows, or click the
-pinned-right `[+]` to open a new window. Drag a
+pinned-right `[+]` to open a new window, or the `[⧉]` button just left of it
+to split the active pane (stacked top/bottom when the pane is taller than it
+is wide, side-by-side otherwise); the new pane takes focus, same as
+`Ctrl-a -` / `Ctrl-a |`. Drag a
 border between panes to resize live, or drag a status-bar tab to reorder
 windows (only the dragging client sees the insertion marker, and the new order
 commits on release). Right-drag a pane onto another pane in the same unzoomed

@@ -93,6 +93,12 @@ type attach struct {
 	newWindowAnchorX int
 	newWindowAnchorY int
 
+	// Status-bar [⧉] split-pane button: same press/release semantics as
+	// the [+] button; fires ActionSplitAuto on release inside.
+	splitPaneArmed   bool
+	splitPaneAnchorX int
+	splitPaneAnchorY int
+
 	// Text-selection gesture: armed on a press inside a pane, promoted to
 	// selecting once the pointer leaves the press cell. While selecting,
 	// splitter-drag handling is bypassed and motion events stream
@@ -465,6 +471,10 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 		// [+] press: swallow motion, never promote to a tab drag.
 		// Release inside the button creates the window; elsewhere cancels.
 		return
+	case pressed && a.mouseDown && a.splitPaneArmed:
+		// [⧉] press: swallow motion, never promote to a tab drag.
+		// Release inside the button splits the active pane; elsewhere cancels.
+		return
 	case pressed && a.mouseDown && a.tabArmed:
 		// A tab press becomes a reorder drag once the pointer leaves the
 		// press cell. Leaving the status row cancels instead of selecting.
@@ -527,6 +537,15 @@ func (a *attach) handleMouse(ev *tcell.EventMouse) {
 			if a.insideNewWindowButton(x, y) {
 				debugLog("new window button click at %d,%d", x, y)
 				_ = a.codec.Send(protocol.ActionNewWindow{})
+			}
+			a.clearTabPress()
+			a.clearClicks()
+			return
+		}
+		if a.splitPaneArmed {
+			if a.insideSplitPaneButton(x, y) {
+				debugLog("split pane button click at %d,%d", x, y)
+				_ = a.codec.Send(protocol.ActionSplitAuto{})
 			}
 			a.clearTabPress()
 			a.clearClicks()
@@ -647,7 +666,8 @@ func (a *attach) clearClicks() {
 	a.lastClick = paneClick{}
 }
 
-// clearTabPress forgets a status-bar tab press without sending a message.
+// clearTabPress forgets a status-bar tab press (and any armed [+]/[⧉]
+// button) without sending a message.
 func (a *attach) clearTabPress() {
 	a.tabArmed = false
 	a.tabDragging = false
@@ -656,6 +676,8 @@ func (a *attach) clearTabPress() {
 	a.tabSlot = 0
 	a.newWindowArmed = false
 	a.newWindowAnchorX, a.newWindowAnchorY = 0, 0
+	a.splitPaneArmed = false
+	a.splitPaneAnchorX, a.splitPaneAnchorY = 0, 0
 }
 
 // cancelTabGesture abandons a status-bar tab press or drag. A promoted drag
@@ -677,6 +699,18 @@ func (a *attach) insideNewWindowButton(x, y int) bool {
 		return false
 	}
 	return x >= a.frame.NewWindowStart && x < a.frame.NewWindowEnd
+}
+
+// insideSplitPaneButton reports whether the pointer is over the pinned-right
+// [⧉] split-pane button on the status row, just left of the [+] button.
+func (a *attach) insideSplitPaneButton(x, y int) bool {
+	if y != a.statusRow() {
+		return false
+	}
+	if !a.frame.HasSplitPaneButton {
+		return false
+	}
+	return x >= a.frame.SplitPaneStart && x < a.frame.SplitPaneEnd
 }
 
 // releaseInsideTab reports whether the pointer ended over the tab that armed
@@ -745,14 +779,22 @@ func paneRectContains(p protocol.PaneRect, x, y int) bool {
 // press or started a drag. A status-bar tab now arms a potential drag; the
 // window is selected only on release if the pointer did not move. The
 // pinned-right [+] button arms a click that creates a window on release.
+// The pinned-right [⧉] button arms a click that splits the active pane on
+// release.
 func (a *attach) handlePress(x, y int) bool {
 	// Status bar press: arm a click/reorder gesture on the tab under the
 	// pointer. Do not switch windows yet; release decides between click and
-	// drop. The [+] button is checked first and never arms a tab drag.
+	// drop. The [+] and [⧉] buttons are checked first and never arm a tab
+	// drag.
 	if y == a.statusRow() {
 		if a.insideNewWindowButton(x, y) {
 			a.newWindowArmed = true
 			a.newWindowAnchorX, a.newWindowAnchorY = x, y
+			return true
+		}
+		if a.insideSplitPaneButton(x, y) {
+			a.splitPaneArmed = true
+			a.splitPaneAnchorX, a.splitPaneAnchorY = x, y
 			return true
 		}
 		for _, tab := range a.frame.Tabs {

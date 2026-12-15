@@ -171,6 +171,28 @@ func (s *Server) newWindow() {
 	s.broadcast()
 }
 
+// splitAuto splits the active pane, choosing the divider direction from the
+// pane's committed geometry: taller than wide splits into stacked panes
+// (horizontal divider, like Ctrl-a -); otherwise side-by-side (vertical
+// divider, like Ctrl-a |). The zoomed overlay is ignored on purpose — the
+// split applies to the underlying tree, so the direction comes from the
+// pane's real rect.
+func (s *Server) splitAuto() {
+	w := s.activeWindow()
+	if w == nil {
+		return
+	}
+	rect, ok := w.committedGeometry(s.contentRect()).splitRects()[w.activePane]
+	if !ok {
+		return
+	}
+	dir := layout.Vertical
+	if rect.H > rect.W {
+		dir = layout.Horizontal
+	}
+	s.splitActive(dir)
+}
+
 func (s *Server) splitActive(dir layout.Direction) {
 	area := s.contentRect()
 	if _, err := s.sess.splitActivePane(area.W, area.H, dir); err != nil {
