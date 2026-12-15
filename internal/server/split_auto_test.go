@@ -20,6 +20,45 @@ func newSinglePaneSession() *session {
 	return s
 }
 
+func TestSplitAutoIgnoresZoomOverlayAspect(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	// Narrow window with two side-by-side panes: the active (left) pane is
+	// taller than wide, but the zoomed overlay covers nearly the whole
+	// window and is wider than tall. The split must follow the underlying
+	// pane (stacked), not the overlay (side-by-side).
+	sess := &session{
+		panes:      map[int]*pane{},
+		nextPaneID: 3,
+		settings:   defaultSettings(),
+	}
+	tree := layout.New(1)
+	tree.Split(1, 2, layout.Vertical)
+	s := &Server{
+		sess:    sess,
+		cols:    30,
+		rows:    24,
+		clients: map[*clientConn]struct{}{},
+	}
+	w := &window{tree: tree, activePane: 1, name: "zsh", zoomed: true}
+	sess.windows.insert(0, w)
+	sess.windows.activate(w)
+	sess.panes[1] = &pane{id: 1, vt: vt10x.New(vt10x.WithSize(14, 23))}
+	sess.panes[2] = &pane{id: 2, vt: vt10x.New(vt10x.WithSize(14, 23))}
+	s.splitAuto()
+	if got := w.tree.Len(); got != 3 {
+		t.Fatalf("pane count = %d, want 3", got)
+	}
+	rects := w.committedGeometry(s.contentRect()).splitRects()
+	left, okL := rects[1]
+	top, okT := rects[3]
+	if !okL || !okT {
+		t.Fatalf("missing rects for split panes: %v", rects)
+	}
+	if left.X != top.X || left.W != top.W || left.Y == top.Y {
+		t.Fatalf("zoomed split should stack the active pane, got %v and %v", left, top)
+	}
+}
+
 func TestSplitAutoDirection(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	cases := []struct {
