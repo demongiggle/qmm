@@ -25,13 +25,6 @@ func TestSplitAutoTallPaneInsideWideWindow(t *testing.T) {
 	rects = w.committedGeometry(s.contentRect()).splitRects()
 	newRect := rects[w.activePane]
 	t.Logf("after split, active pane %d rect = %+v, all rects: %v", w.activePane, newRect, rects)
-	// A stacked split keeps X and W identical between the two children.
-	for id, r := range rects {
-		if id != active && id != w.activePane {
-			continue
-		}
-		_ = r
-	}
 	// Find sibling of the previously active pane: same X and W, distinct Y.
 	stacked := false
 	for id, r := range rects {
