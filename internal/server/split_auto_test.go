@@ -61,6 +61,8 @@ func TestSplitAutoIgnoresZoomOverlayAspect(t *testing.T) {
 
 func TestSplitAutoDirection(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
+	// Cells are ~2x taller than wide, so a pane splits side-by-side only
+	// when at least twice as wide as it is tall; otherwise it stacks.
 	cases := []struct {
 		name    string
 		cols    int
@@ -69,7 +71,8 @@ func TestSplitAutoDirection(t *testing.T) {
 	}{
 		{"tall pane splits top/bottom", 20, 40, true},
 		{"wide pane splits left/right", 80, 24, false},
-		{"square pane splits left/right", 24, 25, false},
+		{"square pane splits top/bottom", 24, 25, true},
+		{"mildly wide pane splits top/bottom", 44, 24, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

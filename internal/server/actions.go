@@ -172,11 +172,12 @@ func (s *Server) newWindow() {
 }
 
 // splitAuto splits the active pane, choosing the divider direction from the
-// pane's committed geometry: taller than wide splits into stacked panes
-// (horizontal divider, like Ctrl-a -); otherwise side-by-side (vertical
-// divider, like Ctrl-a |). The zoomed overlay is ignored on purpose — the
-// split applies to the underlying tree, so the direction comes from the
-// pane's real rect.
+// pane's committed geometry. Terminal cells are about twice as tall as they
+// are wide, so like autoSplitDirection the pane must be at least twice as
+// wide as it is tall before side-by-side panes make sense; anything taller
+// than that splits into stacked panes (horizontal divider, like Ctrl-a -).
+// The zoomed overlay is ignored on purpose — the split applies to the
+// underlying tree, so the direction comes from the pane's real rect.
 func (s *Server) splitAuto() {
 	w := s.activeWindow()
 	if w == nil {
@@ -186,11 +187,7 @@ func (s *Server) splitAuto() {
 	if !ok {
 		return
 	}
-	dir := layout.Vertical
-	if rect.H > rect.W {
-		dir = layout.Horizontal
-	}
-	s.splitActive(dir)
+	s.splitActive(autoSplitDirection(rect))
 }
 
 func (s *Server) splitActive(dir layout.Direction) {
