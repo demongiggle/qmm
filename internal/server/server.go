@@ -68,15 +68,16 @@ type Server struct {
 	cols int
 	rows int
 
-	clients   map[*clientConn]struct{}
-	paneExit  chan int
-	msgs      chan clientMsg
-	newConns  chan *clientConn
-	deadConns chan *clientConn
-	infoReqs  chan chan protocol.SessionInfo
-	renderCh  chan struct{}
-	shutdown  chan struct{}
-	stopping  chan struct{}
+	clients     map[*clientConn]struct{}
+	paneExit    chan int
+	msgs        chan clientMsg
+	newConns    chan *clientConn
+	deadConns   chan *clientConn
+	infoReqs    chan chan protocol.SessionInfo
+	restartReqs chan chan error
+	renderCh    chan struct{}
+	shutdown    chan struct{}
+	stopping    chan struct{}
 
 	connectionWorkers sync.WaitGroup
 	pendingMu         sync.Mutex
@@ -92,6 +93,13 @@ type Server struct {
 	// shutdownRequested is set by the confirmed prefix+& chord; Run performs
 	// the actual teardown after the current message is handled.
 	shutdownRequested bool
+
+	// restartRequested is set after a restart snapshot is safely on disk.
+	// restartRequester is the attached client that initiated an in-app
+	// restart and receives protocol.Restarting; a control-only restart leaves
+	// it nil so every attached client receives Goodbye.
+	restartRequested bool
+	restartRequester *clientConn
 
 	// Saved window layouts. layouts is replaced only after a successful read
 	// or write; layoutsReadOnly protects a file that could not be recovered.
@@ -153,6 +161,7 @@ func Run(cfg Config) error {
 		newConns:     make(chan *clientConn, 16),
 		deadConns:    make(chan *clientConn, 16),
 		infoReqs:     make(chan chan protocol.SessionInfo, 16),
+		restartReqs:  make(chan chan error, 16),
 		renderCh:     make(chan struct{}, 1),
 		shutdown:     make(chan struct{}, 1),
 		stopping:     make(chan struct{}),
@@ -210,8 +219,10 @@ func Run(cfg Config) error {
 	}()
 
 	area := s.contentRect()
-	if _, err := s.sess.newWindow(area.W, area.H); err != nil {
-		return fmt.Errorf("create initial window: %w", err)
+	if !s.restoreRestartState() {
+		if _, err := s.sess.newWindow(area.W, area.H); err != nil {
+			return fmt.Errorf("create initial window: %w", err)
+		}
 	}
 
 	s.persistence = newPersistenceQueue()
@@ -231,6 +242,13 @@ func Run(cfg Config) error {
 			s.removeClient(c)
 		case reply := <-s.infoReqs:
 			reply <- s.sessionInfo()
+		case reply := <-s.restartReqs:
+			err := s.prepareRestart()
+			reply <- err
+			if err == nil {
+				s.restartRequested = true
+				s.restartRequester = nil
+			}
 		case in := <-s.msgs:
 			if _, attached := s.clients[in.cli]; attached {
 				shutdown = s.handleClientMessage(in)
@@ -253,6 +271,10 @@ func Run(cfg Config) error {
 		}
 		if shutdown {
 			s.teardown("session ended")
+			return nil
+		}
+		if s.restartRequested {
+			s.teardownRestart()
 			return nil
 		}
 	}
@@ -396,6 +418,22 @@ func (s *Server) refreshWindowNames() {
 // teardown stops accepting clients, cancels handshakes, and gives attached
 // clients a bounded opportunity to receive their final control message.
 func (s *Server) teardown(reason string) {
+	s.teardownWith(func(*clientConn) any { return protocol.Goodbye{Reason: reason} })
+}
+
+// teardownRestart gives the initiating client permission to reconnect and
+// tells every other attached client to exit cleanly.
+func (s *Server) teardownRestart() {
+	requester := s.restartRequester
+	s.teardownWith(func(c *clientConn) any {
+		if c == requester && c.codec != nil && c.codec.Capabilities()&protocol.CapRestart != 0 {
+			return protocol.Restarting{}
+		}
+		return protocol.Goodbye{Reason: "session restarting"}
+	})
+}
+
+func (s *Server) teardownWith(final func(*clientConn) any) {
 	close(s.stopping)
 	if s.ln != nil {
 		_ = s.ln.Close()
@@ -406,7 +444,7 @@ func (s *Server) teardown(reason string) {
 	}
 	s.pendingMu.Unlock()
 	for c := range s.clients {
-		c.beginDrain(protocol.Goodbye{Reason: reason})
+		c.beginDrain(final(c))
 	}
 	for _, p := range s.sess.panes {
 		p.kill()

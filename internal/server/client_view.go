@@ -63,6 +63,7 @@ type confirmKind uint8
 const (
 	confirmShutdown confirmKind = iota
 	confirmClosePane
+	confirmRestart
 )
 
 type overlayKind uint8

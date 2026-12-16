@@ -265,6 +265,23 @@ func writeLayouts(path string, list []savedLayout) error {
 	return os.Rename(tmpPath, path)
 }
 
+// snapshotPane captures one pane's working directory and, when a foreground
+// process owns the PTY, its argv. Idle login shells save no command.
+func snapshotPane(p *pane) savedPane {
+	var saved savedPane
+	if p == nil {
+		return saved
+	}
+	argv, cwd, isShell := foregroundProcess(p)
+	if cwd != "" && utf8.ValidString(cwd) {
+		saved.CWD = cwd
+	}
+	if !isShell {
+		saved.Command = argv
+	}
+	return saved
+}
+
 // snapshotLayout captures the live pane tree before queuing a disk write.
 func (s *Server) snapshotLayout(name string) (savedLayout, error) {
 	name = strings.TrimSpace(name)
@@ -285,17 +302,7 @@ func (s *Server) snapshotLayout(name string) (savedLayout, error) {
 		Panes: make([]savedPane, len(ids)),
 	}
 	for i, id := range ids {
-		p := s.sess.panes[id]
-		if p == nil {
-			continue
-		}
-		argv, cwd, isShell := foregroundProcess(p)
-		if cwd != "" && utf8.ValidString(cwd) {
-			saved.Panes[i].CWD = cwd
-		}
-		if !isShell {
-			saved.Panes[i].Command = argv
-		}
+		saved.Panes[i] = snapshotPane(s.sess.panes[id])
 	}
 
 	return saved, nil
@@ -366,21 +373,22 @@ func (s *Server) editLayouts(edit func([]savedLayout) ([]savedLayout, error), af
 	})
 }
 
-// restoreLayout builds a new window from a saved layout. Existing windows are
-// left untouched. The interactive shell displays errors from the command.
-func (s *Server) restoreLayout(c *clientConn, l savedLayout) error {
-	dummyIDs := make([]int, len(l.Panes))
+// spawnSavedWindow builds a window from a saved tree and pane list at the
+// current content size. A saved command that cannot be relaunched falls back
+// to an idle login shell and is reported as a warning. The window is not added
+// to the session; callers configure and activate it.
+func (s *Server) spawnSavedWindow(spec layout.Spec, panes []savedPane, label string) (*window, []string, error) {
+	dummyIDs := make([]int, len(panes))
 	for i := range dummyIDs {
 		dummyIDs[i] = i
 	}
-	shape, err := layout.FromSpec(l.Tree, dummyIDs)
+	shape, err := layout.FromSpec(spec, dummyIDs)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-
 	rects := shape.Compute(s.contentRect())
 
-	ids := make([]int, 0, len(l.Panes))
+	ids := make([]int, 0, len(panes))
 	cleanup := func() {
 		for _, id := range ids {
 			if p := s.sess.panes[id]; p != nil {
@@ -390,32 +398,38 @@ func (s *Server) restoreLayout(c *clientConn, l savedLayout) error {
 		}
 	}
 	var warnings []string
-	for i, sp := range l.Panes {
+	for i, sp := range panes {
 		rect := rects[i]
 		cols, rows := max(1, rect.W), max(1, rect.H)
 		p, err := s.sess.spawnPaneCommand(sp.CWD, sp.Command, cols, rows)
 		if err != nil && len(sp.Command) > 0 {
-			warnings = append(warnings, fmt.Sprintf("layout %q pane %d: %v", l.Name, i+1, err))
+			warnings = append(warnings, fmt.Sprintf("%s pane %d: %v", label, i+1, err))
 			p, err = s.sess.spawnPaneCommand(sp.CWD, nil, cols, rows)
 		}
 		if err != nil {
 			cleanup()
-			return fmt.Errorf("restore layout %q: %w", l.Name, err)
+			return nil, warnings, fmt.Errorf("pane %d: %w", i+1, err)
 		}
 		ids = append(ids, p.id)
 	}
 
-	tree, err := layout.FromSpec(l.Tree, ids)
+	tree, err := layout.FromSpec(spec, ids)
 	if err != nil {
 		cleanup()
+		return nil, warnings, err
+	}
+	return &window{tree: tree, activePane: ids[0]}, warnings, nil
+}
+
+// restoreLayout builds a new window from a saved layout. Existing windows are
+// left untouched. The interactive shell displays errors from the command.
+func (s *Server) restoreLayout(c *clientConn, l savedLayout) error {
+	w, warnings, err := s.spawnSavedWindow(l.Tree, l.Panes, fmt.Sprintf("layout %q", l.Name))
+	if err != nil {
 		return fmt.Errorf("restore layout %q: %w", l.Name, err)
 	}
-	w := &window{
-		tree:       tree,
-		activePane: ids[0],
-		name:       l.Name,
-		pinnedName: true,
-	}
+	w.name = l.Name
+	w.pinnedName = true
 	s.sess.windows.add(w)
 	s.relayout()
 	s.needFull = true

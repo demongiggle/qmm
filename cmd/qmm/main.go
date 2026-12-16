@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -68,6 +69,10 @@ func main() {
 		if err := runKillServer(os.Args[2:], "", os.Stdout); err != nil {
 			fatal(err)
 		}
+	case "restart":
+		if err := runRestart(os.Args[2:], "", os.Stdout); err != nil {
+			fatal(err)
+		}
 	case "update":
 		if err := runUpdate(os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			fatal(err)
@@ -93,6 +98,7 @@ Usage:
   qmm attach [name]          Attach to a running session (default if omitted)
   qmm kill-session <name>    Terminate a specific session
   qmm kill-server [name]     Terminate a session (or --all to stop every session)
+  qmm restart [name]         Restart a session, restoring windows and commands
   qmm update                 Install the latest qmm release
   qmm --help                 Show this help
   qmm --version              Show version
@@ -100,8 +106,10 @@ Usage:
 Self-update: qmm update downloads the newest release binary for this platform
 and atomically replaces the executable. qmm update --arch arm64 chooses an
 architecture and qmm update --pre also considers release candidates. Existing
-sessions keep running on the previous binary; launching a new session (from the
-CLI or via Ctrl-a S) always starts a fresh daemon from the updated executable.
+sessions keep running on the previous binary; qmm restart relaunches a session
+from the updated executable while restoring its windows and commands, and
+launching a new session (from the CLI or via Ctrl-a S) always starts a fresh
+daemon from the updated executable.
 
 Inside qmm, press Ctrl-a to send a command prefix, followed by:
   |         split left/right (new pane to the right)
@@ -112,6 +120,7 @@ Inside qmm, press Ctrl-a to send a command prefix, followed by:
   0-9       switch to window by number (two digits when ambiguous)
   x         kill current pane
   &         shut down session (confirm with y, cancel with n/Esc)
+  R         restart session (confirm with y, cancel with n/Esc)
   o         cycle to next pane
   z         toggle floating zoom (centered, at least 2%% margins)
   Ctrl+←/→  resize pane; hold Ctrl to repeat (also: Ctrl+↑ Ctrl+↓)
@@ -326,13 +335,8 @@ func startAndAttach(name string) error {
 		if err := spawnServer(name, sock); err != nil {
 			return err
 		}
-		// Wait for the socket to come up.
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			if dialable(sock) {
-				break
-			}
-			time.Sleep(50 * time.Millisecond)
+		if err := waitForServerReady(sock, 5*time.Second); err != nil {
+			return err
 		}
 	}
 	return attach(sock)
@@ -344,6 +348,52 @@ func dialable(sock string) bool {
 		return false
 	}
 	_ = c.Close()
+	return true
+}
+
+func waitForServerReady(sock string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if dialable(sock) {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("timed out waiting for session %q to start", filepath.Base(sock))
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// waitForServerExit waits until the server lock can be taken non-blockingly,
+// proving the old daemon has exited and released its socket directory state.
+func waitForServerExit(sock string, timeout time.Duration) error {
+	lockPath := sock + ".lock"
+	deadline := time.Now().Add(timeout)
+	for {
+		if serverLockReleased(lockPath, sock) {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("timed out waiting for session %q to exit", filepath.Base(sock))
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func serverLockReleased(lockPath, sock string) bool {
+	f, err := os.OpenFile(lockPath, os.O_RDWR, 0)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return false
+		}
+		// No lock file: only safe when no live socket still answers.
+		return !dialable(sock)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return false
+	}
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 	return true
 }
 
@@ -374,6 +424,12 @@ func spawnServer(name, sock string) error {
 }
 
 func execArgsForSwitch(req *client.SwitchRequest) []string {
+	if req.Restart {
+		if req.Name != "" {
+			return []string{"qmm", "attach", req.Name}
+		}
+		return []string{"qmm", "attach"}
+	}
 	if req.Create {
 		if req.Name != "" {
 			return []string{"qmm", "new", req.Name}
@@ -421,6 +477,19 @@ func attach(sock string) error {
 	}
 	if req == nil {
 		return nil
+	}
+	if req.Restart {
+		name := filepath.Base(sock)
+		if err := waitForServerExit(sock, restartExitTimeout); err != nil {
+			return fmt.Errorf("restart session %q: %w", name, err)
+		}
+		if err := spawnServer(name, sock); err != nil {
+			return fmt.Errorf("restart session %q: %w", name, err)
+		}
+		if err := waitForServerReady(sock, restartReadyTimeout); err != nil {
+			return fmt.Errorf("restart session %q: %w", name, err)
+		}
+		req = &client.SwitchRequest{Name: name}
 	}
 	// Re-exec the on-disk qmm binary so both a newly spawned session daemon
 	// and this client process run the latest installed executable.
@@ -491,4 +560,112 @@ func killNamedSession(dirOverride, name string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "qmm: session %q shutting down\n", name)
 	return nil
+}
+
+const (
+	restartControlTimeout = 5 * time.Second
+	restartExitTimeout    = 10 * time.Second
+	restartReadyTimeout   = 5 * time.Second
+)
+
+func runRestart(args []string, dirOverride string, writers ...io.Writer) error {
+	stdout := io.Writer(os.Stdout)
+	if len(writers) > 0 && writers[0] != nil {
+		stdout = writers[0]
+	}
+	if len(args) > 1 {
+		return fmt.Errorf("usage: qmm restart [name]")
+	}
+	var name string
+	if len(args) == 1 {
+		name = args[0]
+		if err := sessions.ValidateName(name); err != nil {
+			return err
+		}
+	} else {
+		var err error
+		name, err = resolveDefaultAttachTarget(dirOverride)
+		if err != nil {
+			return err
+		}
+	}
+	if inside := os.Getenv("QMM_SESSION"); inside != "" && inside == name {
+		return fmt.Errorf("cannot restart session %q from inside it — the restart would kill this command; run `qmm restart %s` from another terminal", name, name)
+	}
+	sock, err := sessions.SocketPath(dirOverride, name)
+	if err != nil {
+		return err
+	}
+	info, err := sessions.QueryInfo(sock, time.Second)
+	if err != nil {
+		return fmt.Errorf("no qmm session %q running (socket %s)", name, sock)
+	}
+	if !slices.Contains(info.Features, protocol.FeatureRestart) {
+		return fmt.Errorf("running session %q does not support restart; update qmm and start a new session, then restart from there", name)
+	}
+	if err := requestRestartControl(sock, restartControlTimeout); err != nil {
+		return fmt.Errorf("restart session %q: %w", name, err)
+	}
+	fmt.Fprintf(stdout, "qmm: session %q restarting\n", name)
+	if err := waitForServerExit(sock, restartExitTimeout); err != nil {
+		return err
+	}
+	if err := spawnServer(name, sock); err != nil {
+		return err
+	}
+	if err := waitForServerReady(sock, restartReadyTimeout); err != nil {
+		return err
+	}
+	return attach(sock)
+}
+
+// requestRestartControl sends a restart request over a control-only
+// connection and waits for the server's Restarting result.
+func requestRestartControl(sock string, timeout time.Duration) error {
+	conn, err := net.DialTimeout("unix", sock, timeout)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	codec := protocol.NewCodec(conn)
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		return err
+	}
+	hello := protocol.ClientHello(protocol.Hello{Control: true, Cols: 80, Rows: 24})
+	if err := codec.Send(hello); err != nil {
+		return fmt.Errorf("send restart handshake: %w", err)
+	}
+	msg, err := codec.Recv()
+	if err != nil {
+		return fmt.Errorf("read restart welcome: %w", err)
+	}
+	welcome, ok := msg.(protocol.Welcome)
+	if !ok {
+		return fmt.Errorf("unexpected restart handshake reply %T", msg)
+	}
+	caps, err := hello.AcceptWelcome(welcome)
+	if err != nil {
+		return err
+	}
+	codec.SetCapabilities(caps)
+	if caps&protocol.CapRestart == 0 {
+		return errors.New("running session does not support restart (missing restart capability)")
+	}
+	if err := codec.Send(protocol.RestartRequest{}); err != nil {
+		return fmt.Errorf("send restart request: %w", err)
+	}
+	for {
+		msg, err := codec.Recv()
+		if err != nil {
+			return fmt.Errorf("wait for restart: %w", err)
+		}
+		restarting, ok := msg.(protocol.Restarting)
+		if !ok {
+			continue
+		}
+		if restarting.Error != "" {
+			return errors.New(restarting.Error)
+		}
+		return nil
+	}
 }

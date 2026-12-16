@@ -29,10 +29,12 @@ func debugLog(format string, args ...interface{}) {
 }
 
 // SwitchRequest is returned by AttachWithSwitch when the server instructs the
-// client to disconnect and switch to another session (or create a new one).
+// client to disconnect and switch to another session, create a new one, or
+// reattach after a session restart.
 type SwitchRequest struct {
-	Name   string
-	Create bool
+	Name    string
+	Create  bool
+	Restart bool
 }
 
 // Attach connects to the qmm server at socketPath, renders its screen and
@@ -128,6 +130,10 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 				}
 				continue
 			}
+			if req, newReason, ok := handleServerControl(m); ok {
+				switchReq, reason = req, newReason
+				continue
+			}
 			switch m := m.(type) {
 			case protocol.Frame:
 				if c.applyFrame(m) {
@@ -139,10 +145,6 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 				// Best effort: an unsupported OSC 52 terminal simply keeps its
 				// old clipboard. qmm's internal paste buffer is set server-side.
 				_ = screen.writeClipboard(m.Text)
-			case protocol.Goodbye:
-				reason = m.Reason
-			case protocol.SwitchSession:
-				switchReq = &SwitchRequest{Name: m.Name, Create: m.Create}
 			}
 		case <-caretTicker.C:
 			if c.blinkCaret() {
@@ -175,6 +177,24 @@ func AttachWithSwitch(socketPath string) (*SwitchRequest, error) {
 		fmt.Fprintf(os.Stderr, "qmm: %s\n", reason)
 	}
 	return nil, nil
+}
+
+// handleServerControl handles connection-level messages that end or redirect
+// the attachment. It reports whether m was consumed.
+func handleServerControl(m interface{}) (switchReq *SwitchRequest, reason string, handled bool) {
+	switch m := m.(type) {
+	case protocol.Goodbye:
+		return nil, m.Reason, true
+	case protocol.SwitchSession:
+		return &SwitchRequest{Name: m.Name, Create: m.Create}, "", true
+	case protocol.Restarting:
+		if m.Error != "" {
+			return nil, "restart failed: " + m.Error, true
+		}
+		return &SwitchRequest{Restart: true}, "", true
+	default:
+		return nil, "", false
+	}
 }
 
 func attachHandshake(conn net.Conn, codec *protocol.Codec, size protocol.Hello) (protocol.Welcome, error) {

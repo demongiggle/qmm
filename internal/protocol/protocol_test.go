@@ -79,7 +79,7 @@ func TestDecodeLegacyAttach(t *testing.T) {
 
 func TestRoundTrip(t *testing.T) {
 	msgs := []interface{}{
-		Hello{Term: "xterm-256color", Cols: 120, Rows: 40},
+		Hello{Term: "xterm-256color", Cols: 120, Rows: 40, Control: true},
 		Input{Data: []byte{0x01, 'c', 0xff, 0x1b}},
 		Resize{Cols: 100, Rows: 30},
 		Detach{},
@@ -133,7 +133,7 @@ func TestRoundTrip(t *testing.T) {
 		Notice{Text: "hello"},
 		Clipboard{Text: "copied text\nsecond line"},
 		Goodbye{Reason: "detached"},
-		SessionInfo{Name: "work", Windows: 2, Panes: 3, Clients: 1, CreatedAt: 1700000000, Version: "v0.2.0", PID: 4242},
+		SessionInfo{Name: "work", Windows: 2, Panes: 3, Clients: 1, CreatedAt: 1700000000, Version: "v0.2.0", PID: 4242, Features: []string{FeatureRestart}},
 		SwitchSession{Name: "work", Create: true},
 	}
 
@@ -248,6 +248,45 @@ func TestPasteRequiresCapability(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, msg) {
 		t.Fatalf("decoded Paste = %#v, want %#v", got, msg)
+	}
+}
+
+func TestRestartMessagesRequireCapability(t *testing.T) {
+	msgs := []interface{}{
+		RestartRequest{},
+		Restarting{},
+		Restarting{Error: "frozen windows"},
+	}
+	for _, msg := range msgs {
+		var wire bytes.Buffer
+		plain := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+		if err := plain.Send(msg); err == nil {
+			t.Fatalf("Send(%T) succeeded without CapRestart", msg)
+		}
+
+		hello := ClientHello(Hello{Control: true, Term: "xterm-256color", Cols: 80, Rows: 24})
+		welcome := Negotiate(hello)
+		caps, err := hello.AcceptWelcome(welcome)
+		if err != nil {
+			t.Fatalf("AcceptWelcome: %v", err)
+		}
+		if caps&CapRestart == 0 {
+			t.Fatalf("negotiated capabilities = %#x, missing CapRestart", caps)
+		}
+
+		wire.Reset()
+		capable := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+		capable.SetCapabilities(caps)
+		if err := capable.Send(msg); err != nil {
+			t.Fatalf("Send(%T): %v", msg, err)
+		}
+		got, err := capable.Recv()
+		if err != nil {
+			t.Fatalf("Recv(%T): %v", msg, err)
+		}
+		if !reflect.DeepEqual(got, msg) {
+			t.Fatalf("decoded %T = %#v, want %#v", msg, got, msg)
+		}
 	}
 }
 

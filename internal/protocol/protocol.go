@@ -59,6 +59,10 @@ type Hello struct {
 	Rows            int
 	ProtocolVersion uint16
 	Capabilities    Capabilities
+	// Control marks a control-only connection (for example qmm restart). It
+	// bypasses attach state: the server does not register a client, apply the
+	// size policy, or consume startup warnings.
+	Control bool
 }
 
 // Input carries raw bytes typed by the user destined for the active pane.
@@ -338,6 +342,9 @@ type SessionInfo struct {
 	CreatedAt int64
 	Version   string
 	PID       int
+	// Features lists optional server capabilities so clients can detect
+	// support (for example FeatureRestart) before sending a control request.
+	Features []string
 }
 
 // SwitchSession instructs an attached client to disconnect from the current

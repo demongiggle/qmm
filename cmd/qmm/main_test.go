@@ -1,11 +1,14 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/demongiggle/qmm/internal/client"
 	"github.com/demongiggle/qmm/internal/protocol"
@@ -65,6 +68,8 @@ func TestExecArgsForSwitch(t *testing.T) {
 		{&client.SwitchRequest{Name: "1", Create: true}, []string{"qmm", "new", "1"}},
 		{&client.SwitchRequest{Name: "", Create: true}, []string{"qmm", "new"}},
 		{&client.SwitchRequest{Name: "", Create: false}, []string{"qmm", "attach"}},
+		{&client.SwitchRequest{Name: "work", Restart: true}, []string{"qmm", "attach", "work"}},
+		{&client.SwitchRequest{Restart: true}, []string{"qmm", "attach"}},
 	}
 	for _, tc := range tests {
 		got := execArgsForSwitch(tc.req)
@@ -149,5 +154,241 @@ func TestRunKillSessionValidatesArgs(t *testing.T) {
 	}
 	if err := runKillSession([]string{"bad/name"}, t.TempDir(), &out); err == nil {
 		t.Fatal("expected error for invalid session name")
+	}
+}
+
+func TestRunRestartArgumentValidationAndNestedRefusal(t *testing.T) {
+	var out strings.Builder
+	if err := runRestart([]string{"bad/name"}, t.TempDir(), &out); err == nil {
+		t.Fatal("expected error for invalid session name")
+	}
+	if err := runRestart([]string{"one", "two"}, t.TempDir(), &out); err == nil || !strings.Contains(err.Error(), "usage: qmm restart") {
+		t.Fatalf("two-argument error = %v, want usage error", err)
+	}
+
+	dir := t.TempDir()
+	t.Setenv("QMM_SESSION", "dev")
+	t.Setenv("QMM_ALLOW_NESTED", "")
+	err := runRestart([]string{"dev"}, dir, &out)
+	if err == nil || !strings.Contains(err.Error(), `"dev"`) || !strings.Contains(err.Error(), "another terminal") {
+		t.Fatalf("nested restart error = %v, want refusal naming dev and another terminal", err)
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("nested refusal created side effects: %v", entries)
+	}
+}
+
+func TestRunRestartRejectsSessionWithoutFeature(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "work")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	accepted := make(chan struct{}, 4)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- struct{}{}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+				codec := protocol.NewCodec(conn)
+				msg, err := codec.Recv()
+				if err != nil {
+					return
+				}
+				if _, ok := msg.(protocol.InfoRequest); ok {
+					_ = codec.Send(protocol.SessionInfo{Name: "work", Windows: 1, Panes: 1})
+				}
+			}(conn)
+		}
+	}()
+
+	t.Setenv("QMM_SESSION", "")
+	var out strings.Builder
+	err = runRestart([]string{"work"}, dir, &out)
+	if err == nil || !strings.Contains(err.Error(), "does not support restart") {
+		t.Fatalf("runRestart error = %v, want unsupported-session error", err)
+	}
+	select {
+	case <-accepted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fake session was not queried")
+	}
+	// The CLI must refuse before opening a control connection.
+	select {
+	case <-accepted:
+		t.Fatal("CLI opened a control connection to an unsupported server")
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func fakeControlServer(t *testing.T, dir, name string, result protocol.Restarting) (helloCh chan protocol.Hello, requestCh chan struct{}) {
+	t.Helper()
+	sock := filepath.Join(dir, name)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	helloCh = make(chan protocol.Hello, 4)
+	requestCh = make(chan struct{}, 4)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+				codec := protocol.NewCodec(conn)
+				msg, err := codec.Recv()
+				if err != nil {
+					return
+				}
+				hello, ok := msg.(protocol.Hello)
+				if !ok {
+					return
+				}
+				helloCh <- hello
+				welcome := protocol.Negotiate(hello)
+				welcome.Cols, welcome.Rows = hello.Cols, hello.Rows
+				if err := codec.Send(welcome); err != nil {
+					return
+				}
+				caps, err := hello.AcceptWelcome(welcome)
+				if err != nil {
+					return
+				}
+				codec.SetCapabilities(caps)
+				msg, err = codec.Recv()
+				if err != nil {
+					return
+				}
+				if _, ok := msg.(protocol.RestartRequest); !ok {
+					return
+				}
+				requestCh <- struct{}{}
+				_ = codec.Send(result)
+			}(conn)
+		}
+	}()
+	return helloCh, requestCh
+}
+
+func TestRequestRestartControlSuccessAndFailure(t *testing.T) {
+	t.Run("success", func(t *testing.T) {
+		dir := t.TempDir()
+		helloCh, requestCh := fakeControlServer(t, dir, "work", protocol.Restarting{})
+		sock := filepath.Join(dir, "work")
+		if err := requestRestartControl(sock, time.Second); err != nil {
+			t.Fatalf("requestRestartControl: %v", err)
+		}
+		select {
+		case hello := <-helloCh:
+			if !hello.Control || hello.ProtocolVersion != protocol.CurrentVersion || hello.Capabilities&protocol.CapRestart == 0 {
+				t.Fatalf("control hello = %+v, want Control/current version/CapRestart", hello)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("server did not receive control Hello")
+		}
+		select {
+		case <-requestCh:
+		case <-time.After(time.Second):
+			t.Fatal("server did not receive RestartRequest")
+		}
+	})
+
+	t.Run("server error", func(t *testing.T) {
+		dir := t.TempDir()
+		fakeControlServer(t, dir, "work", protocol.Restarting{Error: "thaw frozen windows before restarting the session"})
+		sock := filepath.Join(dir, "work")
+		err := requestRestartControl(sock, time.Second)
+		if err == nil || !strings.Contains(err.Error(), "thaw frozen windows") {
+			t.Fatalf("requestRestartControl error = %v, want server error", err)
+		}
+	})
+
+	t.Run("missing capability", func(t *testing.T) {
+		dir := t.TempDir()
+		sock := filepath.Join(dir, "work")
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			codec := protocol.NewCodec(conn)
+			if _, err := codec.Recv(); err != nil {
+				return
+			}
+			_ = codec.Send(protocol.Welcome{Cols: 80, Rows: 24, ProtocolVersion: protocol.CurrentVersion})
+		}()
+		err = requestRestartControl(sock, time.Second)
+		if err == nil || !strings.Contains(err.Error(), "does not support restart") {
+			t.Fatalf("requestRestartControl error = %v, want capability refusal", err)
+		}
+	})
+}
+
+func TestWaitForServerExitAndReady(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "default")
+	lockPath := sock + ".lock"
+	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForServerExit(sock, 80*time.Millisecond); err == nil {
+		t.Fatal("waitForServerExit succeeded while the lock was held")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	_ = lock.Close()
+	if err := waitForServerExit(sock, time.Second); err != nil {
+		t.Fatalf("waitForServerExit after unlock: %v", err)
+	}
+
+	if err := waitForServerReady(sock, 80*time.Millisecond); err == nil {
+		t.Fatal("waitForServerReady succeeded without a listener")
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	if err := waitForServerReady(sock, time.Second); err != nil {
+		t.Fatalf("waitForServerReady with listener: %v", err)
 	}
 }

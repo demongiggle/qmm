@@ -70,6 +70,8 @@ func init() {
 	}
 	registerMessage(KeyEvent{}, wireMessage{requires: CapKeyEvent})
 	registerMessage(Paste{}, wireMessage{requires: CapPaste})
+	registerMessage(RestartRequest{}, wireMessage{requires: CapRestart})
+	registerMessage(Restarting{}, wireMessage{requires: CapRestart})
 
 	// Each action is registered here for both the codec and server dispatch.
 	registerAction(func(t ActionTarget, m ActionFocus) { t.Focus(m.X, m.Y) }, false, 0)

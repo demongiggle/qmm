@@ -43,7 +43,7 @@ with everything intact. One binary, auto-managed config, help on demand.
 * 🎨 **True color + themes** — 16/256/RGB, 30+ themes, `Default (terminal)` for classic.
 * ⚙️ **Never memorize — `Ctrl-a ?`** — categorized in-app cheatsheet for every pane/window/layout/mouse key, plus `Ctrl-a s` tunable settings.
 * 👥 **Multi-client** — smallest wins, overlays stay per-client.
-* 🚀 **Self-update** — `qmm update` swaps binary without killing shells.
+* 🚀 **Self-update** — `qmm update` swaps the binary without killing shells; `qmm restart` / `Ctrl-a R` picks it up while restoring windows and commands.
 
 ## Quick start
 
@@ -66,9 +66,10 @@ Everyday:
 
 ```sh
 qmm              # start server if needed, then attach
-qmm attach      # attach
+qmm attach       # attach
+qmm restart [name]  # relaunch a session, restoring windows and commands
 qmm ls/new/kill-session/kill-server  # multi-session ops
-qmm update      # self-update
+qmm update       # self-update
 qmm --version
 ```
 

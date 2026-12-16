@@ -20,41 +20,57 @@ const (
 	confirmPaneDetailPrefix = "Detected foreground process: "
 	confirmPaneSettingsHint = "Disable in Settings (Ctrl-a s)"
 	confirmPaneHint         = "y/Enter: close  n/Esc: cancel"
+
+	confirmRestartTitle    = " RESTART SESSION "
+	confirmRestartQuestion = "Restart session? (y/n)"
+	confirmRestartDetail   = "Windows and panes reopen; foreground commands rerun."
+	confirmRestartHint     = "y/Enter: restart  n/Esc: cancel"
 )
+
+// setupConfirm prepares a per-client confirmation modal without rendering it
+// yet, so callers that need modal-specific fields can set them before one
+// broadcast.
+func (s *Server) setupConfirm(c *clientConn, mode confirmKind) bool {
+	if c == nil || c.confirmOpen {
+		return false
+	}
+	c.prefixArmed = false
+	c.prefixBuf = nil
+	c.clearRepeat()
+	c.openOverlay(overlayConfirm)
+	c.confirmMode = mode
+	c.confirmPaneID = 0
+	c.confirmProcessName = ""
+	c.forceFull = true
+	return true
+}
 
 // openShutdownConfirm shows a modal dialog on the client that pressed the
 // chord. Like help, the dialog is local so one attached user cannot cover
 // another user's screen.
 func (s *Server) openShutdownConfirm(c *clientConn) {
-	if c.confirmOpen {
-		return
+	if s.setupConfirm(c, confirmShutdown) {
+		s.broadcast()
 	}
-	c.prefixArmed = false
-	c.prefixBuf = nil
-	c.clearRepeat()
-	c.openOverlay(overlayConfirm)
-	c.confirmMode = confirmShutdown
-	c.confirmPaneID = 0
-	c.confirmProcessName = ""
-	c.forceFull = true
-	s.broadcast()
 }
 
 // openPaneCloseConfirm asks for confirmation before closing a pane whose PTY
 // foreground belongs to a running process rather than an idle shell.
 func (s *Server) openPaneCloseConfirm(c *clientConn, paneID int, procName string) {
-	if c.confirmOpen {
+	if !s.setupConfirm(c, confirmClosePane) {
 		return
 	}
-	c.prefixArmed = false
-	c.prefixBuf = nil
-	c.clearRepeat()
-	c.openOverlay(overlayConfirm)
-	c.confirmMode = confirmClosePane
 	c.confirmPaneID = paneID
 	c.confirmProcessName = procName
-	c.forceFull = true
 	s.broadcast()
+}
+
+// openRestartConfirm asks the initiating client to confirm restarting the
+// session. Restart always asks; it has no settings toggle.
+func (s *Server) openRestartConfirm(c *clientConn) {
+	if s.setupConfirm(c, confirmRestart) {
+		s.broadcast()
+	}
 }
 
 func (s *Server) closeConfirm(c *clientConn) {
@@ -99,6 +115,9 @@ func (s *Server) handleConfirmInput(c *clientConn, data []byte) {
 				s.killPane(p)
 			}
 			s.closeConfirm(c)
+		case confirmRestart:
+			s.closeConfirm(c)
+			s.startRestart(c)
 		default:
 			if s.blocksInteractiveShutdown(c) {
 				s.closeConfirm(c)
@@ -175,6 +194,13 @@ func (c *compositor) drawConfirm(frame *protocol.Frame, setCell helpSetCell, col
 			{detail, c.chrome.help.fg, 0},
 			{confirmPaneSettingsHint, c.chrome.help.muted, 0},
 			{confirmPaneHint, c.chrome.help.muted, 0},
+		}
+	} else if c.confirmMode == confirmRestart {
+		title = confirmRestartTitle
+		lines = []confirmLine{
+			{confirmRestartQuestion, c.chrome.help.fg, protocol.StyleBold},
+			{confirmRestartDetail, c.chrome.help.fg, 0},
+			{confirmRestartHint, c.chrome.help.muted, 0},
 		}
 	}
 

@@ -47,14 +47,32 @@ func (c *clientConn) cancelFrozenWindowInteractions() {
 	}
 }
 
-func (s *Server) blocksInteractiveShutdown(c *clientConn) bool {
-	if s.sess != nil {
-		for _, w := range s.sess.windows.ordered {
-			if w.frozen {
-				c.enqueue(protocol.Notice{Text: "qmm: thaw frozen windows before closing the session"})
-				return true
-			}
+func (s *Server) hasFrozenWindow() bool {
+	if s == nil || s.sess == nil {
+		return false
+	}
+	for _, w := range s.sess.windows.ordered {
+		if w != nil && w.frozen {
+			return true
 		}
 	}
 	return false
+}
+
+func (s *Server) blocksFrozenSessionAction(c *clientConn, action string) bool {
+	if !s.hasFrozenWindow() {
+		return false
+	}
+	if c != nil {
+		c.enqueue(protocol.Notice{Text: "qmm: thaw frozen windows before " + action})
+	}
+	return true
+}
+
+func (s *Server) blocksInteractiveShutdown(c *clientConn) bool {
+	return s.blocksFrozenSessionAction(c, "closing the session")
+}
+
+func (s *Server) blocksInteractiveRestart(c *clientConn) bool {
+	return s.blocksFrozenSessionAction(c, "restarting the session")
 }

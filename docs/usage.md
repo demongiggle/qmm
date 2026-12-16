@@ -22,6 +22,7 @@ Prefix is `Ctrl-a`: press and release it, then press the next key.
 | `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
 | `Ctrl-a` `x` | Close current pane |
 | `Ctrl-a` `&` | Shut down session (confirm) |
+| `Ctrl-a` `R` | Restart session (confirm) |
 | `Ctrl-a` `z` | Toggle floating pane zoom |
 | `Ctrl-a` `` ` `` | Toggle global drop-down panel |
 | `Ctrl-a` `[` | Enter scrollback / copy mode |
@@ -49,9 +50,10 @@ pointer, and qmm renumbers every window densely `0..N-1` to match the new
 order; the active window and `Ctrl-a` `l` last-window pointer follow their
 windows. Numeric jumps use the new numbers. A plain tab click switches windows
 when released, while dragging an inactive tab does not select it. The order
-lives in the running session, so detach/reattach keeps it but a server restart
-does not. Some terminals consume Shift-arrow chords themselves; configure the
-host terminal to pass them through if `Ctrl-a` `Shift+←/→` does nothing.
+lives in the running session, so detach/reattach and `qmm restart` preserve it;
+only starting a fresh session resets the order to creation order. Some
+terminals consume Shift-arrow chords themselves; configure the host terminal to
+pass them through if `Ctrl-a` `Shift+←/→` does nothing.
 
 ### Drop-down panel
 
@@ -74,12 +76,51 @@ hides the drop-down panel (keeping its shell running in the background).
 Panel-scoped commands (`Ctrl-a` `` ` ``, `Ctrl-a` `Ctrl+a`, `Ctrl-a` `[`,
 `Ctrl-a` `]`, `Ctrl-a` `=`, mouse text selection, and wheel scrolling inside
 the panel) and session basics (`Ctrl-a` `s`, `Ctrl-a` `?`, `Ctrl-a` `d`,
-`Ctrl-a` `&`) remain available.
+`Ctrl-a` `&`, `Ctrl-a` `R`) remain available.
 
 Exiting the shell inside the drop-down panel simply closes and hides the panel;
 the next toggle spawns a fresh shell. When leaving qmm (by exiting the last
 regular pane, `Ctrl-a` `&`, or `qmm kill-server`), qmm ignores whatever is
 running in the drop-down panel and tears it down without prompting.
+
+### Restarting a session
+
+Press `Ctrl-a` `R` to restart the current session. qmm always asks for
+confirmation (`y`/Enter restarts, `n`/Esc cancels); there is no settings
+toggle for restart. From another terminal, run `qmm restart [name]`; with no
+name it picks the default or sole running session just like `qmm attach`.
+`qmm restart` refuses to run from a pane of the session it is targeting,
+because terminating that server would kill the command before it can relaunch
+the session — run it from a different terminal or another session.
+
+A restart kills the old session daemon and relaunches it from the on-disk qmm
+executable, so a binary installed by `qmm update` takes effect. Before the old
+daemon exits it temporarily saves every window in status-bar order:
+
+- Window names (including pinned layout names), split trees and ratios, active
+  window, active pane, and floating zoom state.
+- Each pane's working directory and, for a busy pane, the foreground process
+  argv. The foreground process is killed and re-executed fresh through the
+  pane's login shell; idle shells reopen in their saved working directory.
+  Shell history, pipelines, redirections, and hand-made environment changes are
+  not captured or replayed.
+
+Not restored: frozen flags (thaw frozen windows before restarting — frozen
+windows block restart just as they block shutdown), the drop-down panel,
+scrollback, paste history, and the last-window pointer.
+
+The temporary snapshot lives beside the session socket as
+`<socket>.restart.toml` (mode `0600`, atomic replace), is consumed once by the
+next server start, and is never written into `layouts.toml`. A malformed or
+newer-version snapshot is logged to `server.log`, discarded, and the session
+starts with a normal initial window.
+
+The terminal or in-app client that initiated the restart reattaches to the
+relaunched session automatically. Other attached clients receive a clean
+"session restarting" goodbye and exit. `qmm update` does not restart sessions
+on its own; run `qmm restart` when convenient. Sessions started by older qmm
+builds that lack restart support need one manual `qmm kill-server` followed by
+`qmm` before `qmm restart` can manage them.
 
 ### Fast, precise pane movement
 

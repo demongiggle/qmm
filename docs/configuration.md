@@ -67,6 +67,8 @@ The server socket lives in `$QMM_SOCKET_DIR/default`,
 An existing directory must belong to your user and grant no group or other
 permissions. qmm rejects symlinks at the socket directory path. When overriding
 the location, choose a parent where other users cannot replace your directory.
+During a restart, a temporary `<session>.restart.toml` snapshot is written
+beside the socket with mode `0600` and consumed on the next server start.
 Server logs are written to `server.log` next to the socket.
 Settings live in `$XDG_CONFIG_HOME/qmm/config.toml` or
 `~/.config/qmm/config.toml`; `QMM_CONFIG` replaces that path with a full
