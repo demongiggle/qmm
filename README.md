@@ -99,3 +99,5 @@ Details moved out of this front page:
 Early and intentionally small: Linux-focused, reflowable line scrollback (no alt-screen history), small TOML config, no plugins.
 
 One binary you can understand at a glance.
+
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0I82CKO6K)
