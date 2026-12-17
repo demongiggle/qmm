@@ -661,6 +661,49 @@ func TestRestartControlErrorsKeepSessionRunning(t *testing.T) {
 		waitServerRun(t, runErr)
 		_ = os.RemoveAll(snapshotPath)
 	})
+
+	t.Run("legacy attached client", func(t *testing.T) {
+		t.Setenv("SHELL", "/bin/sh")
+		dir := filepath.Join(t.TempDir(), "sock")
+		t.Setenv("QMM_CONFIG", filepath.Join(dir, "config.toml"))
+		cfg := Config{SocketDir: dir}
+		sock := filepath.Join(dir, "default")
+		runErr := make(chan error, 1)
+		go func() { runErr <- Run(cfg) }()
+		waitSocket(t, sock)
+		t.Cleanup(func() {
+			conn, err := net.DialTimeout("unix", sock, 200*time.Millisecond)
+			if err != nil {
+				return
+			}
+			_ = protocol.NewCodec(conn).Send(protocol.Shutdown{})
+			_ = conn.Close()
+		})
+
+		// dial() sends a legacy Hello without CapRestart.
+		legacy := dial(t, sock, 80, 24)
+		_ = legacy.recv()
+		_ = legacy.recvFrame()
+		if err := legacy.codec.Send(protocol.Input{Data: []byte{0x01, 'R'}}); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			msg := legacy.recv()
+			if notice, ok := msg.(protocol.Notice); ok {
+				if !strings.Contains(notice.Text, "does not support restart") {
+					t.Fatalf("legacy client notice = %q, want unsupported-client notice", notice.Text)
+				}
+				break
+			}
+		}
+		if _, err := os.Stat(sock + ".restart.toml"); !os.IsNotExist(err) {
+			t.Fatal("legacy client refusal wrote a restart snapshot")
+		}
+		if _, err := sessions.QueryInfo(sock, time.Second); err != nil {
+			t.Fatalf("session stopped after legacy client prefix R: %v", err)
+		}
+		shutdownTestSession(t, sock, runErr)
+	})
 }
 
 func TestMalformedRestartSnapshotFallsBackToFreshWindow(t *testing.T) {

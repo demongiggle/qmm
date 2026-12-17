@@ -286,7 +286,7 @@ func runAttach(args []string) error {
 		}
 	} else {
 		var err error
-		name, err = resolveDefaultAttachTarget("")
+		name, err = resolveDefaultTarget("", "attach")
 		if err != nil {
 			return err
 		}
@@ -298,7 +298,7 @@ func runAttach(args []string) error {
 	return attach(sock)
 }
 
-func resolveDefaultAttachTarget(dirOverride string) (string, error) {
+func resolveDefaultTarget(dirOverride, command string) (string, error) {
 	list, err := sessions.List(dirOverride)
 	if err != nil {
 		return "", err
@@ -318,7 +318,7 @@ func resolveDefaultAttachTarget(dirOverride string) (string, error) {
 	for i, info := range list {
 		names[i] = info.Name
 	}
-	return "", fmt.Errorf("multiple sessions running (%s); specify one with `qmm attach <name>`", strings.Join(names, ", "))
+	return "", fmt.Errorf("multiple sessions running (%s); specify one with `qmm %s <name>`", strings.Join(names, ", "), command)
 }
 
 func startAndAttach(name string) error {
@@ -424,12 +424,6 @@ func spawnServer(name, sock string) error {
 }
 
 func execArgsForSwitch(req *client.SwitchRequest) []string {
-	if req.Restart {
-		if req.Name != "" {
-			return []string{"qmm", "attach", req.Name}
-		}
-		return []string{"qmm", "attach"}
-	}
 	if req.Create {
 		if req.Name != "" {
 			return []string{"qmm", "new", req.Name}
@@ -536,7 +530,7 @@ func runKillServer(args []string, dirOverride string, stdout io.Writer) error {
 		}
 		return killNamedSession(dirOverride, args[0], stdout)
 	}
-	name, err := resolveDefaultAttachTarget(dirOverride)
+	name, err := resolveDefaultTarget(dirOverride, "kill-server")
 	if err != nil {
 		return fmt.Errorf("%v; or use `qmm kill-server --all`", err)
 	}
@@ -584,7 +578,7 @@ func runRestart(args []string, dirOverride string, writers ...io.Writer) error {
 		}
 	} else {
 		var err error
-		name, err = resolveDefaultAttachTarget(dirOverride)
+		name, err = resolveDefaultTarget(dirOverride, "restart")
 		if err != nil {
 			return err
 		}

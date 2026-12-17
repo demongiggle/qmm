@@ -235,6 +235,55 @@ func TestRunRestartRejectsSessionWithoutFeature(t *testing.T) {
 	}
 }
 
+func TestRunRestartMultipleSessionsSuggestsRestartCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	startInfoServer := func(name string, created int64) {
+		sock := filepath.Join(dir, name)
+		ln, err := net.Listen("unix", sock)
+		if err != nil {
+			t.Fatalf("listen %s: %v", name, err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+					codec := protocol.NewCodec(conn)
+					msg, err := codec.Recv()
+					if err != nil {
+						return
+					}
+					if _, ok := msg.(protocol.InfoRequest); ok {
+						_ = codec.Send(protocol.SessionInfo{
+							Name:      name,
+							Windows:   1,
+							Panes:     1,
+							CreatedAt: created,
+							Features:  []string{protocol.FeatureRestart},
+						})
+					}
+				}(conn)
+			}
+		}()
+	}
+	startInfoServer("alpha", 100)
+	startInfoServer("beta", 200)
+
+	var out strings.Builder
+	err := runRestart(nil, dir, &out)
+	if err == nil || !strings.Contains(err.Error(), "`qmm restart <name>`") {
+		t.Fatalf("runRestart error = %v, want suggestion for `qmm restart <name>`", err)
+	}
+}
+
 func fakeControlServer(t *testing.T, dir, name string, result protocol.Restarting) (helloCh chan protocol.Hello, requestCh chan struct{}) {
 	t.Helper()
 	sock := filepath.Join(dir, name)

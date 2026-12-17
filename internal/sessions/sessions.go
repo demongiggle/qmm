@@ -55,7 +55,7 @@ func ValidateName(name string) error {
 	if name[0] == '.' || name[0] == '-' {
 		return fmt.Errorf("session name %q cannot start with %q", name, name[0])
 	}
-	for _, suffix := range []string{".lock", ".pid", ".log"} {
+	for _, suffix := range []string{".lock", ".pid", ".log", ".restart.toml"} {
 		if strings.HasSuffix(name, suffix) {
 			return fmt.Errorf("session name %q cannot end with %q", name, suffix)
 		}
@@ -153,8 +153,8 @@ func QueryInfo(sock string, timeout time.Duration) (protocol.SessionInfo, error)
 }
 
 // List discovers all live sessions in the resolved socket directory. Stale or
-// unresponsive sockets and auxiliary files (.lock, .pid, .log) are skipped.
-// Results are sorted by creation time ascending, then by name.
+// unresponsive sockets and auxiliary files (.lock, .pid, .log, .restart.toml)
+// are skipped. Results are sorted by creation time ascending, then by name.
 func List(dirOverride string) ([]protocol.SessionInfo, error) {
 	dir := filepath.Clean(ResolveDir(dirOverride))
 	if err := validateSocketDir(dir, os.Geteuid()); err != nil {

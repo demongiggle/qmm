@@ -112,7 +112,8 @@ scrollback, paste history, and the last-window pointer.
 The temporary snapshot lives beside the session socket as
 `<socket>.restart.toml` (mode `0600`, atomic replace), is consumed once by the
 next server start, and is never written into `layouts.toml`. A malformed or
-newer-version snapshot is logged to `server.log`, discarded, and the session
+newer-version snapshot is logged to the session's server log (`server.log` for
+`default`, `<socket>.log` for named sessions), discarded, and the session
 starts with a normal initial window.
 
 The terminal or in-app client that initiated the restart reattaches to the

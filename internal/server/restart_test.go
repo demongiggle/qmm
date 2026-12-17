@@ -194,6 +194,19 @@ func TestRestartSnapshotRoundTripPermissionsAndValidation(t *testing.T) {
 			t.Fatalf("newer version error = %v, want newer-version error", err)
 		}
 	})
+	t.Run("non-positive version", func(t *testing.T) {
+		for _, ver := range []int{0, -1} {
+			bad := validRestartFile(dir)
+			bad.Version = ver
+			if err := writeRestartSnapshot(path, bad); err != nil {
+				t.Fatalf("write version %d snapshot: %v", ver, err)
+			}
+			_, err := loadRestartSnapshot(path)
+			if err == nil || !strings.Contains(err.Error(), "invalid") {
+				t.Fatalf("version %d error = %v, want invalid-version error", ver, err)
+			}
+		}
+	})
 	t.Run("invalid UTF-8", func(t *testing.T) {
 		bad := validRestartFile(dir)
 		bad.Windows[0].Name = string([]byte{0xff})
@@ -580,5 +593,31 @@ func TestRestartSnapshotWriteFailureKeepsSession(t *testing.T) {
 	}
 	if !hasNotice(c, "could not restart session") {
 		t.Fatal("write failure did not enqueue a notice")
+	}
+}
+
+func TestInteractiveRestartRefusesClientWithoutCapability(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	s.sock = filepath.Join(t.TempDir(), "default")
+	c.codec = protocol.NewCodec(nil)
+	c.codec.SetCapabilities(protocol.CapKeyEvent | protocol.CapPaste)
+
+	fireBinding(s, c, "R")
+	if c.confirmOpen || s.restartRequested {
+		t.Fatalf("legacy client prefix R = confirm:%v restart:%v, want refused", c.confirmOpen, s.restartRequested)
+	}
+	if !hasNotice(c, "does not support restart") {
+		t.Fatal("legacy client prefix R did not enqueue a notice")
+	}
+
+	s.startRestart(c)
+	if s.restartRequested || s.restartRequester != nil {
+		t.Fatalf("startRestart armed restart for legacy client: requested:%v requester:%p", s.restartRequested, s.restartRequester)
+	}
+	if _, err := os.Stat(s.restartSnapshotPath()); !os.IsNotExist(err) {
+		t.Fatal("legacy client refusal wrote a restart snapshot")
+	}
+	if !hasNotice(c, "does not support restart") {
+		t.Fatal("legacy client startRestart did not enqueue a notice")
 	}
 }

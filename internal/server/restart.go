@@ -156,6 +156,9 @@ func loadRestartSnapshot(path string) (*restartFile, error) {
 	if rf.Version > restartFileVersion {
 		return nil, fmt.Errorf("restart snapshot version %d is newer than supported version %d", rf.Version, restartFileVersion)
 	}
+	if rf.Version < 1 {
+		return nil, fmt.Errorf("restart snapshot version %d is invalid", rf.Version)
+	}
 	if err := validateRestartFile(&rf); err != nil {
 		return nil, fmt.Errorf("invalid restart snapshot: %w", err)
 	}
@@ -305,10 +308,20 @@ func (s *Server) prepareRestart() error {
 	return s.writeRestartSnapshot()
 }
 
+const restartUnsupportedClientNotice = "qmm: this client does not support restart; reattach with a newer qmm or run `qmm restart`"
+
+func (c *clientConn) lacksRestartCapability() bool {
+	return c != nil && c.codec != nil && c.codec.Capabilities()&protocol.CapRestart == 0
+}
+
 // startRestart prepares a restart and arms the event loop teardown. A prepare
 // failure keeps the session running and reports the error to the requester.
 func (s *Server) startRestart(requester *clientConn) {
 	if s == nil || s.restartRequested {
+		return
+	}
+	if requester.lacksRestartCapability() {
+		requester.enqueue(protocol.Notice{Text: restartUnsupportedClientNotice})
 		return
 	}
 	if err := s.prepareRestart(); err != nil {
@@ -323,6 +336,10 @@ func (s *Server) startRestart(requester *clientConn) {
 
 func (s *Server) requestInteractiveRestart(c *clientConn) {
 	if s == nil || s.sess == nil || s.restartRequested {
+		return
+	}
+	if c.lacksRestartCapability() {
+		c.enqueue(protocol.Notice{Text: restartUnsupportedClientNotice})
 		return
 	}
 	if s.blocksInteractiveRestart(c) {
