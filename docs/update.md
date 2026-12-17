@@ -28,6 +28,13 @@ binary on disk is already current.
 
 A detached qmm server keeps running the old binary after an update: existing
 windows, panes, and shells are never interrupted. New clients and servers
-start from the updated binary right away. When you want the running session
-itself to use the new version, restart it with `qmm kill-server` followed by
-`qmm` — this ends the current windows and panes, so save any work first.
+start from the updated binary right away. (qmm never restarts sessions on its
+own during `qmm update`.)
+
+When you want the running session itself to use the new version, run
+`qmm restart` from another terminal, or press `Ctrl-a R` inside the session
+and confirm. Restart saves every window's layout, working directories, and
+foreground commands, exits the old daemon, launches a fresh daemon from the
+updated executable, and reattaches you; the old processes are started fresh.
+A session still running a qmm build from before restart support needs one
+manual `qmm kill-server` followed by `qmm` before it can be restarted this way.

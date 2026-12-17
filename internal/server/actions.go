@@ -404,6 +404,9 @@ var prefixBindings = []prefixBinding{
 	// session, so the chord normally asks before shutting down the whole
 	// server; the settings page can turn that confirmation off.
 	prefixBind("&", func(s *Server, c *clientConn) { s.requestInteractiveShutdown(c) }),
+	// Restart snapshots every window and exits; the client relaunches the
+	// server from the on-disk binary and reattaches.
+	prefixBind("R", func(s *Server, c *clientConn) { s.requestInteractiveRestart(c) }),
 	prefixBind("o", func(s *Server, c *clientConn) { s.cyclePane() }),
 	// Move the active pane to another window with live target preview.
 	prefixBind("m", func(s *Server, c *clientConn) { s.openMovePane(c) }),

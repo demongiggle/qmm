@@ -48,6 +48,7 @@ func (s *Server) sessionInfo() protocol.SessionInfo {
 		CreatedAt: created,
 		Version:   s.version,
 		PID:       os.Getpid(),
+		Features:  []string{protocol.FeatureRestart},
 	}
 }
 

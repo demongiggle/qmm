@@ -6,7 +6,10 @@ import (
 	"github.com/demongiggle/qmm/internal/protocol"
 )
 
-const connectionWriteTimeout = 2 * time.Second
+const (
+	connectionWriteTimeout = 2 * time.Second
+	restartControlTimeout  = 5 * time.Second
+)
 
 type finalControl struct{ message any }
 
@@ -78,6 +81,9 @@ func (s *Server) handshake(c *clientConn) bool {
 			return false
 		}
 		c.codec.SetCapabilities(c.welcome.Capabilities)
+		if msg.Control {
+			return s.handleControlHandshake(c, msg)
+		}
 		c.cols, c.rows = msg.Cols, msg.Rows
 		select {
 		case s.newConns <- c:
@@ -87,6 +93,80 @@ func (s *Server) handshake(c *clientConn) bool {
 		}
 	}
 	return false
+}
+
+// handleControlHandshake completes a control-only connection such as
+// qmm restart. It never registers an attached client, changes the session
+// size policy, or consumes startup config warnings. The caller closes the
+// connection when this returns false.
+func (s *Server) handleControlHandshake(c *clientConn, hello protocol.Hello) bool {
+	if c.welcome.Capabilities&protocol.CapRestart == 0 {
+		return false
+	}
+	c.welcome.Cols, c.welcome.Rows = hello.Cols, hello.Rows
+	_ = c.conn.SetWriteDeadline(time.Now().Add(connectionWriteTimeout))
+	if err := c.codec.Send(c.welcome); err != nil {
+		return false
+	}
+	_ = c.conn.SetReadDeadline(time.Now().Add(restartControlTimeout))
+	msg, err := c.codec.Recv()
+	if err != nil {
+		return false
+	}
+	if _, ok := msg.(protocol.RestartRequest); !ok {
+		sendRestarting(c, "expected restart request")
+		return false
+	}
+	_ = c.conn.SetReadDeadline(time.Time{})
+	// The control connection stays in pendingConns while waiting for its
+	// request so a stop can interrupt the read. Once the request is being
+	// submitted, teardown must not close this connection before the worker
+	// sends its Restarting result.
+	s.forgetPending(c)
+	if s.restartReqs == nil {
+		sendRestarting(c, "session is not accepting restart requests")
+		return false
+	}
+
+	reply := make(chan error, 1)
+	timer := time.NewTimer(restartControlTimeout)
+	defer timer.Stop()
+	select {
+	case s.restartReqs <- reply:
+	case <-s.stopping:
+		return false
+	case <-timer.C:
+		sendRestarting(c, "timed out submitting restart request")
+		return false
+	}
+	select {
+	case err := <-reply:
+		sendRestarting(c, restartErrorText(err))
+	case <-s.stopping:
+		// The event loop replies before beginning teardown, so prefer a result
+		// that is already waiting over reporting an unrelated stop.
+		select {
+		case err := <-reply:
+			sendRestarting(c, restartErrorText(err))
+		default:
+			return false
+		}
+	case <-timer.C:
+		sendRestarting(c, "timed out waiting for session to restart")
+	}
+	return false
+}
+
+func restartErrorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func sendRestarting(c *clientConn, errText string) {
+	_ = c.conn.SetWriteDeadline(time.Now().Add(connectionWriteTimeout))
+	_ = c.codec.Send(protocol.Restarting{Error: errText})
 }
 
 func (s *Server) sendSessionInfo(c *clientConn) {

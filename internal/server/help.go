@@ -58,6 +58,7 @@ var helpSections = []helpSection{
 		Items: []helpItem{
 			{"C-a S", "Sessions (switch / new)"},
 			{"C-a &", "Kill session (y/n)"},
+			{"C-a R", "Restart session (y/n)"},
 			{"C-a d", "Detach"},
 			{"C-a Ctrl+a", "Send literal ^A"},
 			{"C-a s", "Settings"},
@@ -338,21 +339,34 @@ func trimHelpBlock(lines []helpLine) []helpLine {
 // fits, so both columns keep the natural reading order while using the extra
 // height of a large terminal. A block's trailing blank is only a separator, so
 // it is not reserved when the block lands last in its column (trimHelpBlock
-// drops it there); reserving it would waste the final content row.
+// drops it there); reserving it would waste the final content row. When blank
+// separators between sections would overflow the panel, the same packing is
+// retried without them so every section still fits in two columns.
 func packHelpBlocksOrdered(blocks [][]helpLine, maxRows int) ([][]helpLine, bool) {
+	if columns, ok := packHelpBlocksOrderedWithSeparators(blocks, maxRows, true); ok {
+		return columns, true
+	}
+	return packHelpBlocksOrderedWithSeparators(blocks, maxRows, false)
+}
+
+func packHelpBlocksOrderedWithSeparators(blocks [][]helpLine, maxRows int, separate bool) ([][]helpLine, bool) {
 	sizes := make([]int, len(blocks))
 	total := 0
 	for i, block := range blocks {
 		sizes[i] = len(trimHelpBlock(block))
 		total += sizes[i]
 	}
+	gap := 0
+	if separate {
+		gap = 1
+	}
 	left := 0
 	bestSplit := -1
 	bestImbalance := 2*maxRows + len(blocks) + 1
 	for split := 1; split < len(blocks); split++ {
 		left += sizes[split-1]
-		leftRows := left + split - 1
-		rightRows := total - left + len(blocks) - split - 1
+		leftRows := left + (split-1)*gap
+		rightRows := total - left + (len(blocks)-split-1)*gap
 		if leftRows > maxRows || rightRows > maxRows {
 			continue
 		}
@@ -369,14 +383,18 @@ func packHelpBlocksOrdered(blocks [][]helpLine, maxRows int) ([][]helpLine, bool
 		return nil, false
 	}
 	return [][]helpLine{
-		appendHelpBlocks(nil, blocks[:bestSplit]),
-		appendHelpBlocks(nil, blocks[bestSplit:]),
+		appendHelpBlocksWithSeparators(nil, blocks[:bestSplit], separate),
+		appendHelpBlocksWithSeparators(nil, blocks[bestSplit:], separate),
 	}, true
 }
 
 func appendHelpBlocks(dst []helpLine, blocks [][]helpLine) []helpLine {
+	return appendHelpBlocksWithSeparators(dst, blocks, true)
+}
+
+func appendHelpBlocksWithSeparators(dst []helpLine, blocks [][]helpLine, separate bool) []helpLine {
 	for _, block := range blocks {
-		if len(dst) > 0 {
+		if separate && len(dst) > 0 {
 			dst = append(dst, helpLine{blank: true})
 		}
 		dst = append(dst, trimHelpBlock(block)...)

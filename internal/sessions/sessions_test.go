@@ -28,6 +28,7 @@ func TestValidateName(t *testing.T) {
 		"foo.lock",
 		"foo.pid",
 		"foo.log",
+		"foo.restart.toml",
 		"a:b",
 		string(make([]byte, 65)),
 	}

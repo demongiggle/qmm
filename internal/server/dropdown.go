@@ -149,7 +149,7 @@ func (c *clientConn) cancelDropdownBackgroundInteractions() {
 // blocked until the panel is hidden.
 func dropdownAllowedBinding(seq string) bool {
 	switch seq {
-	case "`", "\x01", "[", "]", "=", "s", "?", "d", "&", "n", "p", "l":
+	case "`", "\x01", "[", "]", "=", "s", "?", "d", "&", "R", "n", "p", "l":
 		return true
 	}
 	return len(seq) == 1 && seq[0] >= '0' && seq[0] <= '9'
