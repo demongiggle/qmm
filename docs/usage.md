@@ -44,6 +44,12 @@ switch windows, open help or detach while it is frozen. Thaw the window to
 type, paste or edit its panes again. Freeze lasts for the live window's
 lifetime. A window created from a saved layout starts editable.
 
+`Ctrl-a` `&`, `Ctrl-a` `R`, and `Ctrl-a` `x` on the last pane while any
+window is frozen are blocked and show a **FROZEN WINDOWS** dialog explaining
+to thaw first (`Ctrl-a` `f` on the frozen window). Dismiss the dialog with
+Esc, Enter or `q`; the operation does not run until frozen windows are
+thawed manually.
+
 Window tabs can be reordered by dragging them with the mouse or with
 `Ctrl-a` `Shift+←/→`. A drop inserts the grabbed tab at the boundary under the
 pointer, and qmm renumbers every window densely `0..N-1` to match the new

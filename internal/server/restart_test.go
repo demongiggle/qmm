@@ -491,9 +491,18 @@ func TestRestartBlocksOnFrozenWindows(t *testing.T) {
 		if c.confirmOpen || s.restartRequested {
 			t.Fatal("frozen active window opened restart confirmation")
 		}
+		if !c.frozenWarningOpen {
+			t.Fatal("frozen active window did not show the frozen warning")
+		}
+		if c.frame == nil {
+			t.Fatal("frozen warning did not render a frame")
+		}
+		if got := frameText(*c.frame); !strings.Contains(got, "thaw frozen windows before restarting the session") {
+			t.Fatalf("frozen warning missing restarting wording:\n%s", got)
+		}
 	})
 
-	t.Run("inactive frozen window notice", func(t *testing.T) {
+	t.Run("inactive frozen window warning", func(t *testing.T) {
 		s, c := newMovePaneTestServer(80, 24)
 		s.sock = filepath.Join(t.TempDir(), "default")
 		s.sess.windowAt(1).frozen = true
@@ -501,8 +510,14 @@ func TestRestartBlocksOnFrozenWindows(t *testing.T) {
 		if c.confirmOpen || s.restartRequested {
 			t.Fatal("inactive frozen window opened restart confirmation")
 		}
-		if !hasNotice(c, "thaw frozen windows before restarting") {
-			t.Fatal("frozen window did not enqueue a notice")
+		if !c.frozenWarningOpen {
+			t.Fatal("inactive frozen window did not show the frozen warning")
+		}
+		if c.frame == nil {
+			t.Fatal("frozen warning did not render a frame")
+		}
+		if got := frameText(*c.frame); !strings.Contains(got, "thaw frozen windows before restarting the session") {
+			t.Fatalf("frozen warning missing restarting wording:\n%s", got)
 		}
 	})
 

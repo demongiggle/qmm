@@ -44,6 +44,11 @@ type clientView struct {
 	configWarning     configWarning
 	configWarningOpen bool
 
+	// Frozen-window warnings are local to the client whose session-wide
+	// operation was blocked by a frozen window.
+	frozenWarningOpen bool
+	frozenWarningText string
+
 	// prefix+q shows transient pane numbers on one client. The input buffer
 	// permits two-digit pane numbers when a window has more than ten panes.
 	displayPanesOpen     bool
@@ -81,6 +86,7 @@ const (
 	overlayPaneNumbers
 	overlayMovePane
 	overlayWindowGoto
+	overlayFrozenWarning
 )
 
 // These full-screen menus replace each other. Dialogs, copy mode and the

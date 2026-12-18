@@ -772,6 +772,11 @@ func fireBinding(s *Server, c *clientConn, seq string) {
 			return
 		}
 	} else if s.activeWindowFrozen() && !frozenWindowBinding(seq) {
+		if action, ok := s.frozenSessionWarningAction(seq); ok {
+			c.clearRepeat()
+			s.showFrozenWarning(c, action)
+			return
+		}
 		c.clearRepeat()
 		return
 	}

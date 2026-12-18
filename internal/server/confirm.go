@@ -116,6 +116,10 @@ func (s *Server) handleConfirmInput(c *clientConn, data []byte) {
 			}
 			s.closeConfirm(c)
 		case confirmRestart:
+			if s.blocksInteractiveRestart(c) {
+				s.closeConfirm(c)
+				return
+			}
 			s.closeConfirm(c)
 			s.startRestart(c)
 		default:
