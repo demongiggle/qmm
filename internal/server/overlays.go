@@ -66,6 +66,20 @@ func init() {
 			suspend: func(kind overlayKind) bool { return kind != menuLayouts && kind != overlayWindowGoto },
 		},
 		{
+			kind:   overlayFrozenWarning,
+			active: func(v *clientView) bool { return v.frozenWarningOpen },
+			enter:  func(v *clientView) { v.frozenWarningOpen = true },
+			leave: func(v *clientView) {
+				v.frozenWarningOpen = false
+				v.frozenWarningText = ""
+			},
+			key:   (*Server).handleFrozenWarningInput,
+			panel: true,
+			draw: func(f overlayFrame) {
+				f.view.drawFrozenWarning(f.frame, f.canvas.set, f.frame.Cols, f.frame.Rows, f.view.frozenWarningText)
+			},
+		},
+		{
 			kind:   overlayConfirm,
 			active: func(v *clientView) bool { return v.confirmOpen },
 			enter:  func(v *clientView) { v.confirmOpen = true },
