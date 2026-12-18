@@ -4,7 +4,7 @@
 # Builds qmm, runs it in tmux with an isolated socket/config, drives a real
 # client through the demo choreography with send-keys, and snapshots the pane
 # with `capture-pane -e` every ~200ms. scripts/render-demo.py turns the
-# snapshots into the GIF. Requirements: tmux, bash, htop, python3, Pillow, ffmpeg.
+# snapshots into the GIF. Requirements: tmux, bash, htop, python3, Pillow, gifski.
 #
 # Env: DEMO_OUT (default assets/demo.gif), KEEP_DEMO_FRAMES=1 keeps the raw
 # snapshots under the printed work directory.

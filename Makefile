@@ -74,7 +74,7 @@ help:
 	@printf '  fmt-check   Verify Go source formatting\n'
 	@printf '  check       Format check, vet, build, and test\n'
 	@printf '  clean       Remove %s\n' '$(BINARY)'
-	@printf '  demo        Regenerate assets/demo.gif (needs tmux, bash, htop, python3+Pillow, ffmpeg)\n'
+	@printf '  demo        Regenerate assets/demo.gif (needs tmux, bash, htop, python3+Pillow, gifski)\n'
 	@printf '  help        Show this help\n'
 	@printf '\nCommon overrides: BINARY, INSTALL_NAME, GOFLAGS, GO_TEST_FLAGS,\n'
 	@printf '                 PREFIX, BINDIR, DESTDIR, VERSION, LDFLAGS,\n'

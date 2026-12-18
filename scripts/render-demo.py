@@ -3,13 +3,15 @@
 
 record-demo.sh writes one text snapshot (SGR escapes only) per capture tick.
 This script parses each snapshot into a cell grid, draws it with DejaVu Sans
-Mono, drops consecutive duplicates, and encodes with ffmpeg's palette passes.
+Mono at 1.5x cell size, and encodes the frames with gifski. Every snapshot
+is rendered (gifski merges identical frames and preserves their timing);
+quality 50 keeps static text exact through frame diffs while the churning
+rain/log panes, which dominate the file size, compress far below lossless.
 
 Usage: render-demo.py FRAMES_DIR OUTPUT.gif [--fps N]
 """
 
 import argparse
-import hashlib
 import re
 import shutil
 import subprocess
@@ -20,8 +22,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-CELL_W, CELL_H = 8, 16
-FONT_SIZE = 13
+# 1.5x the natural cell size (8x16 at 13px) so text stays sharp when
+# the GIF is shown at README width or on Retina displays: a 118-column
+# cast renders at 1416px instead of 944px.
+CELL_W, CELL_H = 12, 24
+FONT_SIZE = 20
 DEFAULT_FG = (222, 224, 232)
 DEFAULT_BG = (38, 40, 52)
 
@@ -181,10 +186,10 @@ def render_grid(grid, cols, rows, font, bold_font):
             if bg != DEFAULT_BG:
                 draw.rectangle([x * CELL_W, y * CELL_H, (x + 1) * CELL_W - 1, (y + 1) * CELL_H - 1], fill=bg)
             if ch and ch != " ":
-                draw.text((x * CELL_W, y * CELL_H + 1), ch,
+                draw.text((x * CELL_W, y * CELL_H + (CELL_H - FONT_SIZE) // 2), ch,
                           font=bold_font if style.bold else font, fill=fg)
             if style.underline:
-                draw.line([(x * CELL_W, y * CELL_H + 14), ((x + 1) * CELL_W - 1, y * CELL_H + 14)], fill=fg)
+                draw.line([(x * CELL_W, y * CELL_H + CELL_H - 2), ((x + 1) * CELL_W - 1, y * CELL_H + CELL_H - 2)], fill=fg)
     return img
 
 
@@ -198,7 +203,7 @@ def main():
     frames = sorted(Path(args.frames_dir).glob("*.txt"))
     if not frames:
         sys.exit(f"no snapshots in {args.frames_dir}")
-    for tool in ("ffmpeg",):
+    for tool in ("gifski",):
         if shutil.which(tool) is None:
             sys.exit(f"{tool} not found on PATH")
     font_path, bold_path = find_font(), find_font(bold=True)
@@ -220,31 +225,21 @@ def main():
             cols = max(cols, w)
 
     tmp = Path(tempfile.mkdtemp(prefix="qmm-demo-render-"))
-    written, last_hash = 0, None
+    written = 0
     for text in texts:
         if written == 0 and not OTHER_ESC_RE.sub("", SGR_RE.sub("", text)).strip():
             continue  # leading blank frames captured before the client paints
-        digest = hashlib.sha256(text.encode()).digest()
-        if digest == last_hash:
-            continue
-        last_hash = digest
         grid = parse_snapshot(text, cols, rows)
         render_grid(grid, cols, rows, font, bold_font).save(tmp / f"{written:04d}.png")
         written += 1
     if written == 0:
         sys.exit("no frames rendered")
 
-    palette = tmp / "palette.png"
+    pngs = [str(p) for p in sorted(tmp.glob("[0-9][0-9][0-9][0-9].png"))]
+    # Pass -W explicitly: without it gifski downscales the frames.
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-framerate", str(args.fps),
-         "-i", str(tmp / "%04d.png"),
-         "-vf", "palettegen=stats_mode=diff:max_colors=256", str(palette)],
-        check=True)
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-framerate", str(args.fps),
-         "-i", str(tmp / "%04d.png"), "-i", str(palette),
-         "-lavfi", "[0:v][1:v] paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
-         "-r", str(args.fps), args.output],
+        ["gifski", "--fps", str(args.fps), "--quality", "50",
+         "-W", str(cols * CELL_W), "-o", args.output, *pngs],
         check=True)
     print(f"{written} frames at {args.fps}fps "
           f"({written / args.fps:.1f}s), {cols}x{rows} cells -> {args.output}")
