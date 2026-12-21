@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/rivo/uniseg"
@@ -14,7 +15,16 @@ import (
 // sessionListResult carries an asynchronous session-directory scan back into
 // the server's single event loop so socket probing never blocks PTY I/O.
 type sessionListResult struct {
-	list []protocol.SessionInfo
+	list    []protocol.SessionInfo
+	scan    uint64
+	menuGen uint64
+}
+
+// sessionRenameResult carries the outcome of an asynchronous rename request.
+type sessionRenameResult struct {
+	target *protocol.SessionInfo
+	name   string
+	err    error
 }
 
 func (s *Server) sessionName() string {
@@ -48,7 +58,7 @@ func (s *Server) sessionInfo() protocol.SessionInfo {
 		CreatedAt: created,
 		Version:   s.version,
 		PID:       os.Getpid(),
-		Features:  []string{protocol.FeatureRestart},
+		Features:  []string{protocol.FeatureRestart, protocol.FeatureRename},
 	}
 }
 
@@ -70,6 +80,14 @@ func (s *Server) openSessionsMenu(c *clientConn) {
 }
 
 func (s *Server) refreshSessionsMenuAsync(c *clientConn) {
+	if c == nil {
+		return
+	}
+	// Incrementing the scan token invalidates any scan already in flight so a
+	// late result cannot overwrite a rename or a newer refresh.
+	c.sessionsScan++
+	scan := c.sessionsScan
+	menuGen := c.menuGeneration
 	if s.msgs == nil {
 		return
 	}
@@ -77,7 +95,7 @@ func (s *Server) refreshSessionsMenuAsync(c *clientConn) {
 	go func() {
 		list, _ := sessions.List(dir)
 		select {
-		case s.msgs <- clientMsg{cli: c, msg: sessionListResult{list: list}}:
+		case s.msgs <- clientMsg{cli: c, msg: sessionListResult{list: list, scan: scan, menuGen: menuGen}}:
 		case <-c.done:
 		case <-s.stopping:
 		}
@@ -85,7 +103,13 @@ func (s *Server) refreshSessionsMenuAsync(c *clientConn) {
 }
 
 func (s *Server) handleSessionListResult(c *clientConn, res sessionListResult) {
-	if c == nil || c.menu != menuSessions {
+	if c == nil || c.menu != menuSessions || c.sessionsRename != nil || !s.clientAttached(c) {
+		return
+	}
+	if res.scan != 0 && res.scan != c.sessionsScan {
+		return
+	}
+	if res.menuGen != 0 && res.menuGen != c.menuGeneration {
 		return
 	}
 	// Remember what the cursor pointed to before refreshing so the highlight
@@ -181,6 +205,8 @@ func (s *Server) handleSessionsMenuInput(c *clientConn, data []byte) {
 		}
 	case seq == "n", seq == "N":
 		s.startSessionsNaming(c)
+	case seq == "e":
+		s.startSessionsRename(c)
 	case seq == "r", seq == "R", seq == "\x12":
 		c.sessionsLoading = true
 		c.forceFull = true
@@ -196,6 +222,7 @@ func (s *Server) sessionsMoveCursor(c *clientConn, delta, total int) {
 		return
 	}
 	c.sessionsCursor = max(0, min(c.sessionsCursor+delta, total-1))
+	c.sessionsError = ""
 	c.forceFull = true
 	s.broadcast()
 }
@@ -209,12 +236,37 @@ func (s *Server) startSessionsNaming(c *clientConn) {
 	s.broadcast()
 }
 
+func (s *Server) startSessionsRename(c *clientConn) {
+	if c.sessionsCursor < 0 || c.sessionsCursor >= len(c.sessionsList) {
+		return
+	}
+	target := c.sessionsList[c.sessionsCursor]
+	if target.PID <= 0 || !slices.Contains(target.Features, protocol.FeatureRename) {
+		c.sessionsError = fmt.Sprintf("session %q does not support rename", target.Name)
+	} else {
+		c.sessionsNaming = true
+		c.sessionsRename = &target
+		c.sessionsInput = target.Name
+		c.sessionsError = ""
+	}
+	c.forceFull = true
+	s.broadcast()
+}
+
 func (s *Server) handleSessionsNamingInput(c *clientConn, data []byte) {
+	if c.sessionsPending && string(data) != "\x1b" && string(data) != "\x03" {
+		return
+	}
 	changed := false
 	for i := 0; i < len(data); i++ {
 		ch := data[i]
 		switch ch {
 		case 0x1b, 0x03:
+			if c.sessionsRename != nil {
+				c.sessionsRename = nil
+				c.sessionsPending = false
+				s.refreshSessionsMenuAsync(c)
+			}
 			c.sessionsNaming = false
 			c.sessionsInput = ""
 			c.sessionsError = ""
@@ -223,13 +275,17 @@ func (s *Server) handleSessionsNamingInput(c *clientConn, data []byte) {
 			return
 		case '\r', '\n':
 			name := c.sessionsInput
-			if name == "" {
+			if name == "" && c.sessionsRename == nil {
 				name = sessions.NextName(c.sessionsList)
 			} else {
 				if err := sessions.ValidateName(name); err != nil {
 					c.sessionsError = err.Error()
 					c.forceFull = true
 					s.broadcast()
+					return
+				}
+				if c.sessionsRename != nil {
+					s.submitMenuRename(c, name)
 					return
 				}
 				for _, existing := range c.sessionsList {
@@ -268,14 +324,50 @@ func (s *Server) handleSessionsNamingInput(c *clientConn, data []byte) {
 	}
 }
 
+func (s *Server) submitMenuRename(c *clientConn, name string) {
+	target, dir := c.sessionsRename, s.cfg.SocketDir
+	c.sessionsPending = true
+	c.sessionsError = ""
+	c.forceFull = true
+	s.broadcast()
+	go func() {
+		err := sessions.Rename(dir, target.Name, name, target.PID)
+		select {
+		case s.msgs <- clientMsg{cli: c, msg: sessionRenameResult{target, name, err}}:
+		case <-c.done:
+		case <-s.stopping:
+		}
+	}()
+}
+
+func (s *Server) handleSessionRenameResult(c *clientConn, res sessionRenameResult) {
+	// Each prompt owns a distinct target copy, even when reopened on the same row.
+	if c == nil || !s.clientAttached(c) || c.menu != menuSessions || !c.sessionsPending || c.sessionsRename != res.target {
+		return
+	}
+	c.sessionsPending = false
+	if res.err != nil {
+		c.sessionsError = res.err.Error()
+	} else {
+		c.sessionsNaming = false
+		c.sessionsRename = nil
+		c.sessionsInput = ""
+		c.sessionsList[c.sessionsCursor].Name = res.name
+		s.refreshSessionsMenuAsync(c)
+	}
+	c.forceFull = true
+	s.broadcast()
+}
+
 type sessionsMenuLine struct {
-	header  string
-	info    *protocol.SessionInfo
-	isNew   bool
-	isErr   bool
-	errText string
-	blank   bool
-	itemIdx int // -1 for non-selectable rows
+	header   string
+	info     *protocol.SessionInfo
+	isNew    bool
+	isRename bool
+	isErr    bool
+	errText  string
+	blank    bool
+	itemIdx  int // -1 for non-selectable rows
 }
 
 type sessionsMenuView struct {
@@ -288,18 +380,19 @@ type sessionsMenuView struct {
 	cursor      int
 }
 
-func buildSessionsMenuView(cols, rows, cursor, top int, list []protocol.SessionInfo, naming bool, errText string) sessionsMenuView {
+func buildSessionsMenuView(cols, rows, cursor, top int, list []protocol.SessionInfo, renaming bool, errText string) sessionsMenuView {
 	lines := make([]sessionsMenuLine, 0, len(list)+5)
 	lines = append(lines, sessionsMenuLine{header: "Active Sessions", itemIdx: -1})
 	for i := range list {
 		info := list[i]
-		lines = append(lines, sessionsMenuLine{info: &info, itemIdx: i})
+		line := sessionsMenuLine{info: &info, itemIdx: i}
+		if renaming && i == cursor {
+			line.isRename = true
+		}
+		lines = append(lines, line)
 	}
 	lines = append(lines, sessionsMenuLine{blank: true, itemIdx: -1})
 	lines = append(lines, sessionsMenuLine{isNew: true, itemIdx: len(list)})
-	if naming && errText != "" {
-		lines = append(lines, sessionsMenuLine{isErr: true, errText: errText, itemIdx: -1})
-	}
 
 	totalItems := len(list) + 1
 	cursor = max(0, min(cursor, totalItems-1))
@@ -310,8 +403,9 @@ func buildSessionsMenuView(cols, rows, cursor, top int, list []protocol.SessionI
 			break
 		}
 	}
-	if naming && errText != "" && selectedLine+1 < len(lines) {
-		selectedLine++ // keep the error line visible beneath the input
+	if errText != "" {
+		selectedLine++
+		lines = slices.Insert(lines, selectedLine, sessionsMenuLine{isErr: true, errText: errText, itemIdx: -1})
 	}
 
 	contentRows := menuContentRows(cols, rows, compactMenuWidth, compactMenuHeight)
@@ -335,7 +429,10 @@ func buildSessionsMenuView(cols, rows, cursor, top int, list []protocol.SessionI
 	}
 }
 
-func sessionsMenuFooter(view sessionsMenuView, loading, naming bool) string {
+func sessionsMenuFooter(view sessionsMenuView, loading, naming, renaming bool) string {
+	if renaming {
+		return " Type name · Enter rename · Esc cancel "
+	}
 	if naming {
 		return " Type name · Enter create · Esc back "
 	}
@@ -345,16 +442,16 @@ func sessionsMenuFooter(view sessionsMenuView, loading, naming bool) string {
 	if view.scrollable {
 		first := view.top + 1
 		last := min(view.lineCount, view.top+view.contentRows)
-		return fmt.Sprintf(" ↑/↓ Enter switch · n new · r refresh · %d-%d/%d · q close ", first, last, view.lineCount)
+		return fmt.Sprintf(" ↑/↓ Enter switch · e rename · n new · r refresh · %d-%d/%d · q close ", first, last, view.lineCount)
 	}
-	return " ↑/↓ Enter switch · n new · r refresh · q/Esc close "
+	return " ↑/↓ Enter switch · e rename · n new · r refresh · q/Esc close "
 }
 
 func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell, cols, rows int, currentName string) {
 	if cols < minCols || rows < minRows {
 		return
 	}
-	view := buildSessionsMenuView(cols, rows, c.sessionsCursor, c.sessionsTop, c.sessionsList, c.sessionsNaming, c.sessionsError)
+	view := buildSessionsMenuView(cols, rows, c.sessionsCursor, c.sessionsTop, c.sessionsList, c.sessionsRename != nil, c.sessionsError)
 	c.sessionsCursor, c.sessionsTop = view.cursor, view.top
 
 	x0, y0, x1, y1 := c.drawCompactMenuPanel(frame, setCell, cols, rows)
@@ -362,7 +459,11 @@ func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell
 	titleWidth := max(0, x1-x0-3)
 	title := fmt.Sprintf(" QMM SESSIONS · CURRENT: %s ", currentName)
 	putHelpText(setCell, x0+2, y0, titleWidth, fitHelpText(title, titleWidth), c.chrome.help.title, c.chrome.help.panelBG, protocol.StyleBold)
-	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(sessionsMenuFooter(view, c.sessionsLoading, c.sessionsNaming), titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
+	footer := sessionsMenuFooter(view, c.sessionsLoading, c.sessionsNaming, c.sessionsRename != nil)
+	if c.sessionsPending {
+		footer = " Renaming… · Esc dismiss "
+	}
+	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(footer, titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
 
 	innerX := x0 + 2
 	width := menuContentWidth(cols, rows, compactMenuWidth, compactMenuHeight, view.scrollable)
@@ -382,7 +483,7 @@ func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell
 		if idx >= len(view.lines) {
 			break
 		}
-		c.drawSessionsMenuLine(setCell, innerX, y0+1+i, width, view.lines[idx], view.cursor, currentName, c.sessionsNaming, c.sessionsInput, nextAuto)
+		c.drawSessionsMenuLine(setCell, innerX, y0+1+i, width, view.lines[idx], view.cursor, currentName, c.sessionsNaming && c.sessionsRename == nil, c.sessionsInput, nextAuto)
 	}
 }
 
@@ -437,6 +538,12 @@ func (c *compositor) drawSessionsMenuLine(
 			return
 		}
 		putHelpText(setCell, x+1, y, max(1, width-2), fitHelpText(prefix+"+ New session", max(1, width-2)), c.chrome.help.title, bg, style)
+		return
+	}
+
+	if line.isRename {
+		prompt := fmt.Sprintf("Rename session: %s█", input)
+		putHelpText(setCell, x+1, y, max(1, width-2), fitHelpText(prefix+prompt, max(1, width-2)), c.chrome.help.title, bg, protocol.StyleBold)
 		return
 	}
 

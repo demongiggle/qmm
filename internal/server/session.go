@@ -151,7 +151,7 @@ func (s *session) spawnPaneCommand(dir string, argv []string, cols, rows int) (*
 		}
 	}
 
-	cmd.Env = append(cmd.Environ(), "TERM=xterm-256color", "QMM_SESSION="+s.sessionName())
+	cmd.Env = append(cmd.Environ(), "TERM=xterm-256color", "QMM_SESSION="+s.sessionName(), fmt.Sprintf("QMM_DAEMON_PID=%d", os.Getpid()))
 
 	if cols < 1 {
 		cols = 80

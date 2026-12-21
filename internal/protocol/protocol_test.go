@@ -251,17 +251,27 @@ func TestPasteRequiresCapability(t *testing.T) {
 	}
 }
 
-func TestRestartMessagesRequireCapability(t *testing.T) {
+func TestControlMessagesRequireCapability(t *testing.T) {
 	msgs := []interface{}{
 		RestartRequest{},
 		Restarting{},
 		Restarting{Error: "frozen windows"},
+		Restarting{Name: "work"},
+		RenameRequest{OldName: "default", PID: 42, NewName: "work"},
+		RenameResult{Name: "work"},
+		RenameResult{Error: "occupied"},
 	}
 	for _, msg := range msgs {
 		var wire bytes.Buffer
 		plain := &Codec{enc: gob.NewEncoder(&wire), dec: gob.NewDecoder(&wire)}
+		required := CapRestart
+		switch msg.(type) {
+		case RenameRequest, RenameResult:
+			required = CapRename
+		}
+		plain.SetCapabilities((CapRestart | CapRename) &^ required)
 		if err := plain.Send(msg); err == nil {
-			t.Fatalf("Send(%T) succeeded without CapRestart", msg)
+			t.Fatalf("Send(%T) succeeded without required capability", msg)
 		}
 
 		hello := ClientHello(Hello{Control: true, Term: "xterm-256color", Cols: 80, Rows: 24})
@@ -270,8 +280,8 @@ func TestRestartMessagesRequireCapability(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AcceptWelcome: %v", err)
 		}
-		if caps&CapRestart == 0 {
-			t.Fatalf("negotiated capabilities = %#x, missing CapRestart", caps)
+		if caps&required == 0 {
+			t.Fatalf("negotiated capabilities = %#x, missing %x", caps, required)
 		}
 
 		wire.Reset()

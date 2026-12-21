@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/demongiggle/qmm/internal/client"
 	"github.com/demongiggle/qmm/internal/protocol"
+	"github.com/demongiggle/qmm/internal/server"
 )
 
 func TestRunUpdateHelp(t *testing.T) {
@@ -117,6 +119,7 @@ func TestStartAndAttachRefusesNestedBeforeSpawning(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_SOCKET_DIR", dir)
 	t.Setenv("QMM_SESSION", "dev")
+	t.Setenv("QMM_DAEMON_PID", "")
 	t.Setenv("QMM_ALLOW_NESTED", "")
 
 	err := startAndAttach("dev")
@@ -168,6 +171,7 @@ func TestRunRestartArgumentValidationAndNestedRefusal(t *testing.T) {
 
 	dir := t.TempDir()
 	t.Setenv("QMM_SESSION", "dev")
+	t.Setenv("QMM_DAEMON_PID", "")
 	t.Setenv("QMM_ALLOW_NESTED", "")
 	err := runRestart([]string{"dev"}, dir, &out)
 	if err == nil || !strings.Contains(err.Error(), `"dev"`) || !strings.Contains(err.Error(), "another terminal") {
@@ -439,5 +443,61 @@ func TestWaitForServerExitAndReady(t *testing.T) {
 	}()
 	if err := waitForServerReady(sock, time.Second); err != nil {
 		t.Fatalf("waitForServerReady with listener: %v", err)
+	}
+}
+
+func TestRenameSessionCLIAndPaneSafety(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "sock")
+	t.Setenv("QMM_SOCKET_DIR", dir)
+	t.Setenv("QMM_CONFIG", filepath.Join(dir, "config.toml"))
+	t.Setenv("SHELL", "/bin/sh")
+	var out strings.Builder
+	for _, args := range [][]string{nil, {"default"}, {"a", "b", "c"}, {"", "b"}, {"a", ""}} {
+		if err := runRenameSession(args, dir, &out); err == nil {
+			t.Fatalf("accepted %q", args)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.Run(server.Config{SocketDir: dir}) }()
+	old, work := filepath.Join(dir, "default"), filepath.Join(dir, "work")
+	if err := waitForServerReady(old, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := runRenameSession([]string{"default", "work"}, "", &out); err != nil || !strings.Contains(out.String(), "work") {
+		t.Fatalf("rename output %q, err %v", out.String(), err)
+	}
+	out.Reset()
+	if err := runList(nil, dir, &out); err != nil || strings.Count(out.String(), "work") != 1 || strings.Contains(out.String(), "default") {
+		t.Fatalf("ls output %q, err %v", out.String(), err)
+	}
+	t.Setenv("QMM_ALLOW_NESTED", "")
+	t.Setenv("QMM_SESSION", "default")
+	t.Setenv("QMM_DAEMON_PID", strconv.Itoa(os.Getpid()))
+	if err := nestedAttachError(work); err == nil {
+		t.Fatal("nested attach allowed after rename")
+	}
+	if err := runRestart([]string{"work"}, dir, &out); err == nil || !strings.Contains(err.Error(), "another terminal") {
+		t.Fatalf("nested restart: %v", err)
+	}
+	t.Setenv("QMM_ALLOW_NESTED", "1")
+	if err := nestedAttachError(work); err != nil {
+		t.Fatal(err)
+	}
+	if insideSession("default", os.Getpid()+1) {
+		t.Fatal("blocked reuse by a different daemon")
+	}
+	if err := requestRestartControl(work, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart timeout")
+	}
+	if _, err := os.Stat(work + ".restart.toml"); err != nil {
+		t.Fatal(err)
 	}
 }

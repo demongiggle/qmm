@@ -311,7 +311,8 @@ func (s *Server) prepareRestart() error {
 const restartUnsupportedClientNotice = "qmm: this client does not support restart; reattach with a newer qmm or run `qmm restart`"
 
 func (c *clientConn) lacksRestartCapability() bool {
-	return c != nil && c.codec != nil && c.codec.Capabilities()&protocol.CapRestart == 0
+	return c != nil && c.codec != nil && (c.codec.Capabilities()&protocol.CapRestart == 0 ||
+		c.renamedSinceAttach && c.codec.Capabilities()&protocol.CapRename == 0)
 }
 
 // startRestart prepares a restart and arms the event loop teardown. A prepare

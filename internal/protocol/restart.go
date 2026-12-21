@@ -15,5 +15,6 @@ type RestartRequest struct{}
 // or tells the initiating attached client to reconnect after a restart. A
 // non-empty Error means the server stayed running.
 type Restarting struct {
+	Name  string // current session name; empty for older servers
 	Error string
 }

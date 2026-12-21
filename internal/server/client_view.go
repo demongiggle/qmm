@@ -110,6 +110,9 @@ type menuView struct {
 	sessionsCursor  int
 	sessionsTop     int
 	sessionsNaming  bool
+	sessionsRename  *protocol.SessionInfo // immutable target captured when editing starts
+	sessionsPending bool
+	sessionsScan    uint64
 	sessionsInput   string
 	sessionsError   string
 

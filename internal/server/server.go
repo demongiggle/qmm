@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/demongiggle/qmm/internal/layout"
@@ -49,13 +48,16 @@ func (c Config) socketDir() string {
 // Server is the session daemon. All session state is confined to the
 // event loop goroutine; pane goroutines only notify it via channels.
 type Server struct {
-	cfg       Config
-	name      string
-	version   string
-	createdAt time.Time
-	ln        net.Listener
-	sock      string
-	pid       string
+	cfg        Config
+	name       string
+	version    string
+	createdAt  time.Time
+	ln         net.Listener
+	socketInfo os.FileInfo
+	pidInfo    os.FileInfo
+	lock       *os.File
+	sock       string
+	pid        string
 
 	configPath           string
 	configLogPath        string
@@ -74,6 +76,7 @@ type Server struct {
 	newConns    chan *clientConn
 	deadConns   chan *clientConn
 	infoReqs    chan chan protocol.SessionInfo
+	renameReqs  chan renameCall
 	restartReqs chan chan error
 	renderCh    chan struct{}
 	shutdown    chan struct{}
@@ -115,11 +118,12 @@ type clientMsg struct {
 }
 
 type clientConn struct {
-	conn    net.Conn
-	codec   *protocol.Codec
-	cols    int
-	rows    int
-	welcome protocol.Welcome
+	conn               net.Conn
+	codec              *protocol.Codec
+	cols               int
+	rows               int
+	welcome            protocol.Welcome
+	renamedSinceAttach bool
 
 	done      chan struct{}
 	closeOnce sync.Once
@@ -161,6 +165,7 @@ func Run(cfg Config) error {
 		newConns:     make(chan *clientConn, 16),
 		deadConns:    make(chan *clientConn, 16),
 		infoReqs:     make(chan chan protocol.SessionInfo, 16),
+		renameReqs:   make(chan renameCall, 16),
 		restartReqs:  make(chan chan error, 16),
 		renderCh:     make(chan struct{}, 1),
 		shutdown:     make(chan struct{}, 1),
@@ -179,18 +184,11 @@ func Run(cfg Config) error {
 	s.initConfig(sessions.LogPath(s.sock, s.name))
 	s.initLayouts()
 
-	// Serialize concurrent server starts with a lock file held for the
-	// server's lifetime. This prevents two daemons from racing to bind
-	// (and one unlinking the other's live socket).
-	lock, err := os.OpenFile(s.sock+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	s.lock, err = lockSession(s.sock)
 	if err != nil {
-		return fmt.Errorf("open socket lock: %w", err)
+		return err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = lock.Close()
-		return fmt.Errorf("another server is already running (lock %s)", s.sock+".lock")
-	}
-	defer func() { _ = lock.Close() }()
+	defer func() { _ = s.lock.Close() }()
 
 	// The lock is held, so a leftover socket file is stale: only remove it
 	// when nothing answers a dial.
@@ -209,14 +207,31 @@ func Run(cfg Config) error {
 		_ = ln.Close()
 		return fmt.Errorf("set socket permissions: %w", err)
 	}
+	s.socketInfo, err = os.Lstat(s.sock)
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	s.ln = ln
 	defer ln.Close()
 	s.pid = s.sock + ".pid"
-	_ = os.WriteFile(s.pid, []byte(fmt.Sprintf("%d\n", os.Getpid())), 0o600)
 	defer func() {
-		_ = os.Remove(s.sock)
-		_ = os.Remove(s.pid)
+		if sameFile(s.sock, s.socketInfo) {
+			_ = os.Remove(s.sock)
+		}
+		if sameFile(s.pid, s.pidInfo) {
+			_ = os.Remove(s.pid)
+		}
 	}()
+	// Replace only an ordinary stale PID file, never follow a symlink.
+	if info, err := os.Lstat(s.pid); err == nil && safeAuxiliary(info) {
+		_ = os.Remove(s.pid)
+	}
+	s.pidInfo, err = stagePID(s.pid)
+	if err != nil {
+		return fmt.Errorf("create session PID: %w", err)
+	}
 
 	area := s.contentRect()
 	if !s.restoreRestartState() {
@@ -242,6 +257,12 @@ func Run(cfg Config) error {
 			s.removeClient(c)
 		case reply := <-s.infoReqs:
 			reply <- s.sessionInfo()
+		case call := <-s.renameReqs:
+			if time.Now().After(call.deadline) {
+				continue
+			}
+			err := s.renameSession(call.request)
+			call.reply <- protocol.RenameResult{Name: s.name, Error: controlErrorText(err)}
 		case reply := <-s.restartReqs:
 			err := s.prepareRestart()
 			reply <- err
@@ -427,7 +448,7 @@ func (s *Server) teardownRestart() {
 	requester := s.restartRequester
 	s.teardownWith(func(c *clientConn) any {
 		if c == requester && c.codec != nil && c.codec.Capabilities()&protocol.CapRestart != 0 {
-			return protocol.Restarting{}
+			return protocol.Restarting{Name: s.sessionName()}
 		}
 		return protocol.Goodbye{Reason: "session restarting"}
 	})

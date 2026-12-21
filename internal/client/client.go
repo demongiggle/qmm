@@ -191,7 +191,7 @@ func handleServerControl(m interface{}) (switchReq *SwitchRequest, reason string
 		if m.Error != "" {
 			return nil, "restart failed: " + m.Error, true
 		}
-		return &SwitchRequest{Restart: true}, "", true
+		return &SwitchRequest{Restart: true, Name: m.Name}, "", true
 	default:
 		return nil, "", false
 	}

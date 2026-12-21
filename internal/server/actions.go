@@ -32,6 +32,10 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 		s.handleSessionListResult(c, result)
 		return false
 	}
+	if result, ok := in.msg.(sessionRenameResult); ok {
+		s.handleSessionRenameResult(c, result)
+		return false
+	}
 	s.cancelInterruptedGestures(c, in.msg)
 	switch msg := in.msg.(type) {
 	case protocol.Input:

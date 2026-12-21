@@ -17,7 +17,7 @@ Prefix is `Ctrl-a`: press and release it, then press the next key.
 | `Ctrl-a` `q` | Show pane numbers / jump to pane |
 | `Ctrl-a` `m` | Move active pane to another window (preview with `←`/`→`, `c` new, `Enter` confirm) |
 | `Ctrl-a` `s` | Open categorized settings |
-| `Ctrl-a` `S` | Sessions (switch / new) |
+| `Ctrl-a` `S` | Sessions (switch / rename / new) |
 | `Ctrl-a` `f` | Freeze or thaw the active window |
 | `Ctrl-a` `L` | Saved layouts (restore / save / delete) |
 | `Ctrl-a` `x` | Close current pane |
@@ -88,6 +88,27 @@ Exiting the shell inside the drop-down panel simply closes and hides the panel;
 the next toggle spawns a fresh shell. When leaving qmm (by exiting the last
 regular pane, `Ctrl-a` `&`, or `qmm kill-server`), qmm ignores whatever is
 running in the drop-down panel and tears it down without prompting.
+
+### Renaming a session
+
+Run `qmm rename-session default work` or `qmm rename-session work default`.
+Both arguments are required. In `Ctrl-a S`, highlight the current or another
+session, press `e`, edit the prefilled name and press Enter. Esc or Ctrl-c
+cancels editing. The menu stays on the renamed row without switching sessions;
+`r`, `R` and Ctrl-r refresh, and `n` creates a session.
+
+Names use 1–64 ASCII letters, digits, dots, underscores or hyphens. They cannot
+start with `.` or `-`, or end in `.lock`, `.pid`, `.log` or `.restart.toml`.
+An unchanged name succeeds for a live session. Occupied names are refused.
+After a rename, `qmm ls` shows only the new identity, `qmm attach work` uses
+it, and the old name can be reused immediately. No panes or clients restart.
+Existing processes retain their launch-time `QMM_SESSION`; newly created panes
+inherit the current name. `QMM_DAEMON_PID` identifies the same daemon across
+renames for nested attach and restart checks.
+
+Updating the binary alone does not enable rename on older running daemons.
+Start the session with a rename-capable qmm first. If an older attached client
+cannot restart after a rename, reattach to the new name with an updated qmm.
 
 ### Restarting a session
 

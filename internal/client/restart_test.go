@@ -13,6 +13,10 @@ func TestHandleServerControlRestarting(t *testing.T) {
 		t.Fatalf("empty Restarting = req:%+v reason:%q handled:%v, want restart request", req, reason, handled)
 	}
 
+	req, reason, handled = handleServerControl(protocol.Restarting{Name: "work"})
+	if !handled || req == nil || !req.Restart || req.Name != "work" || reason != "" {
+		t.Fatalf("renamed restart: %+v %q", req, reason)
+	}
 	req, reason, handled = handleServerControl(protocol.Restarting{Error: "thaw frozen windows before restarting the session"})
 	if !handled || req != nil {
 		t.Fatalf("failed Restarting = req:%+v handled:%v, want surfaced error", req, handled)

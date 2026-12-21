@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -69,6 +70,10 @@ func main() {
 		if err := runKillServer(os.Args[2:], "", os.Stdout); err != nil {
 			fatal(err)
 		}
+	case "rename-session":
+		if err := runRenameSession(os.Args[2:], "", os.Stdout); err != nil {
+			fatal(err)
+		}
 	case "restart":
 		if err := runRestart(os.Args[2:], "", os.Stdout); err != nil {
 			fatal(err)
@@ -98,6 +103,7 @@ Usage:
   qmm attach [name]          Attach to a running session (default if omitted)
   qmm kill-session <name>    Terminate a specific session
   qmm kill-server [name]     Terminate a session (or --all to stop every session)
+  qmm rename-session <old> <new>  Rename a running session without restarting
   qmm restart [name]         Restart a session, restoring windows and commands
   qmm update                 Install the latest qmm release
   qmm --help                 Show this help
@@ -125,7 +131,7 @@ Inside qmm, press Ctrl-a to send a command prefix, followed by:
   z         toggle floating zoom (centered, at least 2%% margins)
   Ctrl+←/→  resize pane; hold Ctrl to repeat (also: Ctrl+↑ Ctrl+↓)
   s         settings
-  S         sessions menu (switch or launch a fresh session)
+  S         sessions menu (switch, rename or create a session)
   L         saved layouts (restore into a new window, save, delete)
   d         detach (session keeps running)
   Ctrl+a    send a literal Ctrl-a to the application
@@ -436,6 +442,20 @@ func execArgsForSwitch(req *client.SwitchRequest) []string {
 	return []string{"qmm", "attach"}
 }
 
+// A pane's name may be stale after a rename. Prefer the launching daemon's
+// PID when both ends provide it; legacy panes only have a name.
+func insideSession(name string, pid int) bool {
+	inside := os.Getenv("QMM_SESSION")
+	if inside == "" {
+		return false
+	}
+	marker, _ := strconv.Atoi(os.Getenv("QMM_DAEMON_PID"))
+	if marker > 0 && pid > 0 {
+		return marker == pid
+	}
+	return inside == name
+}
+
 // nestedAttachError refuses to attach to the session whose pane this process
 // runs in. Every qmm pane exports QMM_SESSION, so a client started from that
 // pane inherits the name of its own session; attaching back to it nests qmm in
@@ -454,8 +474,12 @@ func nestedAttachError(sock string) error {
 	if os.Getenv("QMM_ALLOW_NESTED") != "" {
 		return nil
 	}
-	inside := os.Getenv("QMM_SESSION")
-	if inside == "" || inside != filepath.Base(sock) {
+	inside := filepath.Base(sock)
+	var info protocol.SessionInfo
+	if os.Getenv("QMM_SESSION") != "" && os.Getenv("QMM_DAEMON_PID") != "" {
+		info, _ = sessions.QueryInfo(sock, time.Second)
+	}
+	if !insideSession(inside, info.PID) {
 		return nil
 	}
 	return fmt.Errorf("this terminal is a pane of session %q — attaching to it from inside would nest qmm in itself; open a new terminal window, or clear the QMM_SESSION variable (or set QMM_ALLOW_NESTED) to override", inside)
@@ -473,6 +497,12 @@ func attach(sock string) error {
 		return nil
 	}
 	if req.Restart {
+		if req.Name != "" {
+			if err := sessions.ValidateName(req.Name); err != nil {
+				return err
+			}
+			sock = filepath.Join(filepath.Dir(sock), req.Name)
+		}
 		name := filepath.Base(sock)
 		if err := waitForServerExit(sock, restartExitTimeout); err != nil {
 			return fmt.Errorf("restart session %q: %w", name, err)
@@ -562,6 +592,17 @@ const (
 	restartReadyTimeout   = 5 * time.Second
 )
 
+func runRenameSession(args []string, dir string, stdout io.Writer) error {
+	if len(args) != 2 {
+		return errors.New("usage: qmm rename-session <old> <new>")
+	}
+	if err := sessions.Rename(dir, args[0], args[1], 0); err != nil {
+		return fmt.Errorf("rename session %q to %q: %w", args[0], args[1], err)
+	}
+	fmt.Fprintf(stdout, "qmm: session %q is now %q\n", args[0], args[1])
+	return nil
+}
+
 func runRestart(args []string, dirOverride string, writers ...io.Writer) error {
 	stdout := io.Writer(os.Stdout)
 	if len(writers) > 0 && writers[0] != nil {
@@ -583,14 +624,20 @@ func runRestart(args []string, dirOverride string, writers ...io.Writer) error {
 			return err
 		}
 	}
-	if inside := os.Getenv("QMM_SESSION"); inside != "" && inside == name {
+	nestedError := func() error {
 		return fmt.Errorf("cannot restart session %q from inside it — the restart would kill this command; run `qmm restart %s` from another terminal", name, name)
+	}
+	if os.Getenv("QMM_DAEMON_PID") == "" && insideSession(name, 0) {
+		return nestedError()
 	}
 	sock, err := sessions.SocketPath(dirOverride, name)
 	if err != nil {
 		return err
 	}
 	info, err := sessions.QueryInfo(sock, time.Second)
+	if insideSession(name, info.PID) {
+		return nestedError()
+	}
 	if err != nil {
 		return fmt.Errorf("no qmm session %q running (socket %s)", name, sock)
 	}
@@ -625,24 +672,10 @@ func requestRestartControl(sock string, timeout time.Duration) error {
 	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
 		return err
 	}
-	hello := protocol.ClientHello(protocol.Hello{Control: true, Cols: 80, Rows: 24})
-	if err := codec.Send(hello); err != nil {
-		return fmt.Errorf("send restart handshake: %w", err)
-	}
-	msg, err := codec.Recv()
-	if err != nil {
-		return fmt.Errorf("read restart welcome: %w", err)
-	}
-	welcome, ok := msg.(protocol.Welcome)
-	if !ok {
-		return fmt.Errorf("unexpected restart handshake reply %T", msg)
-	}
-	caps, err := hello.AcceptWelcome(welcome)
-	if err != nil {
+	if err := sessions.ControlHandshake(codec); err != nil {
 		return err
 	}
-	codec.SetCapabilities(caps)
-	if caps&protocol.CapRestart == 0 {
+	if codec.Capabilities()&protocol.CapRestart == 0 {
 		return errors.New("running session does not support restart (missing restart capability)")
 	}
 	if err := codec.Send(protocol.RestartRequest{}); err != nil {

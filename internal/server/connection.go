@@ -100,7 +100,7 @@ func (s *Server) handshake(c *clientConn) bool {
 // size policy, or consumes startup config warnings. The caller closes the
 // connection when this returns false.
 func (s *Server) handleControlHandshake(c *clientConn, hello protocol.Hello) bool {
-	if c.welcome.Capabilities&protocol.CapRestart == 0 {
+	if c.welcome.Capabilities&(protocol.CapRestart|protocol.CapRename) == 0 {
 		return false
 	}
 	c.welcome.Cols, c.welcome.Rows = hello.Cols, hello.Rows
@@ -111,6 +111,16 @@ func (s *Server) handleControlHandshake(c *clientConn, hello protocol.Hello) boo
 	_ = c.conn.SetReadDeadline(time.Now().Add(restartControlTimeout))
 	msg, err := c.codec.Recv()
 	if err != nil {
+		return false
+	}
+	if req, ok := msg.(protocol.RenameRequest); ok && c.welcome.Capabilities&protocol.CapRename != 0 {
+		s.forgetPending(c)
+		result := s.submitRename(req)
+		_ = c.conn.SetWriteDeadline(time.Now().Add(connectionWriteTimeout))
+		_ = c.codec.Send(result)
+		return false
+	}
+	if c.welcome.Capabilities&protocol.CapRestart == 0 {
 		return false
 	}
 	if _, ok := msg.(protocol.RestartRequest); !ok {
@@ -141,13 +151,13 @@ func (s *Server) handleControlHandshake(c *clientConn, hello protocol.Hello) boo
 	}
 	select {
 	case err := <-reply:
-		sendRestarting(c, restartErrorText(err))
+		sendRestarting(c, controlErrorText(err))
 	case <-s.stopping:
 		// The event loop replies before beginning teardown, so prefer a result
 		// that is already waiting over reporting an unrelated stop.
 		select {
 		case err := <-reply:
-			sendRestarting(c, restartErrorText(err))
+			sendRestarting(c, controlErrorText(err))
 		default:
 			return false
 		}
@@ -157,7 +167,7 @@ func (s *Server) handleControlHandshake(c *clientConn, hello protocol.Hello) boo
 	return false
 }
 
-func restartErrorText(err error) string {
+func controlErrorText(err error) string {
 	if err == nil {
 		return ""
 	}

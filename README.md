@@ -67,11 +67,20 @@ Everyday:
 ```sh
 qmm              # start server if needed, then attach
 qmm attach       # attach
+qmm rename-session default work  # rename the live session
 qmm restart [name]  # relaunch a session, restoring windows and commands
 qmm ls/new/kill-session/kill-server  # multi-session ops
 qmm update       # self-update
 qmm --version
 ```
+
+Or press `Ctrl-a S`, highlight a session, press `e`, edit and hit Enter.
+`qmm ls` and `qmm attach work` use the new name immediately. Panes and clients
+stay connected; the old name is free. Both names (including `default`) must be
+valid, and another session cannot own the destination. Use 1–64 ASCII letters,
+digits, `.`, `_` or `-`; see [name restrictions](docs/usage.md#renaming-a-session).
+The running daemon must support rename. Existing shells keep their launch-time
+`QMM_SESSION`; new panes get the new name.
 
 Your first minute (`Ctrl-a` = prefix, press-release then next key):
 
