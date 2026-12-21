@@ -86,6 +86,32 @@ func TestFreezeHintFitsNarrowWindow(t *testing.T) {
 	}
 }
 
+func TestFrozenWindowKeepsSessionBadge(t *testing.T) {
+	t.Run("standard width shows full session badge", func(t *testing.T) {
+		s, c := newMovePaneTestServer(80, 24)
+		s.sess.name = "work"
+		fireBinding(s, c, "f")
+		got := frameText(*c.frame)
+		for _, want := range []string{"[work]", "[F]", "Frozen · Ctrl-A f to thaw"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("frozen status missing %q:\n%s", want, got)
+			}
+		}
+	})
+
+	t.Run("long session name truncates without hiding frozen tab indicator", func(t *testing.T) {
+		s, c := newMovePaneTestServer(80, 24)
+		s.sess.name = strings.Repeat("s", 64)
+		fireBinding(s, c, "f")
+		got := frameText(*c.frame)
+		for _, want := range []string{"[sss", "…", "[F]", "Frozen · Ctrl-A f to thaw"} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("frozen status missing %q:\n%s", want, got)
+			}
+		}
+	})
+}
+
 func TestFreezeCancelsPeerSwapBeforeRelease(t *testing.T) {
 	s, c := newMovePaneTestServer(80, 24)
 	peer := newHelpClient()

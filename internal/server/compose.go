@@ -418,10 +418,20 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 	if tabLimit < 0 {
 		tabLimit = 0
 	}
-	if badge := fmt.Sprintf("[%s]", s.sessionName()); !frozen && len(badge) > 0 && col < tabLimit {
+	badgeLimit := tabLimit
+	if frozen {
+		// Keep enough room for the active frozen tab's "[F]" indicator on
+		// narrow bars so the session badge never crowds it out.
+		minFrozenTab := len([]rune(fmt.Sprintf(" %d:[F]", s.activeWindow().displayNumber())))
+		badgeLimit = max(0, tabLimit-minFrozenTab-1)
+		if badgeLimit < 3 {
+			badgeLimit = 0
+		}
+	}
+	if badge := fmt.Sprintf("[%s]", s.sessionName()); len(badge) > 0 && col < badgeLimit {
 		badgeRunes := []rune(badge)
-		if col+len(badgeRunes) > tabLimit {
-			badgeRunes = []rune(fitHelpText(badge, max(0, tabLimit-col)))
+		if col+len(badgeRunes) > badgeLimit {
+			badgeRunes = []rune(fitHelpText(badge, max(0, badgeLimit-col)))
 		}
 		for _, r := range badgeRunes {
 			setCell(col, sbY, r, bar.accent, bar.bg, protocol.StyleBold)
