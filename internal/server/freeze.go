@@ -147,12 +147,16 @@ func (c *compositor) drawFrozenWarning(frame *protocol.Frame, setCell helpSetCel
 		if y >= y1 {
 			break
 		}
+		if i == len(lines)-1 {
+			putHelpSpans(setCell, x0+2, y, width, []helpSpan{
+				keySpan("q/Esc/Enter"),
+				textSpan(": dismiss"),
+			}, c.chrome.help)
+			continue
+		}
 		fg, style := c.chrome.help.fg, uint8(0)
-		switch {
-		case i == 0:
+		if i == 0 {
 			fg, style = c.chrome.tooSmall, protocol.StyleBold
-		case i == len(lines)-1:
-			fg = c.chrome.help.muted
 		}
 		putHelpText(setCell, x0+2, y, width, fitHelpText(line, width), fg, c.chrome.help.panelBG, style)
 	}

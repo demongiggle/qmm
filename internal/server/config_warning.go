@@ -91,14 +91,19 @@ func (c *compositor) drawConfigWarning(frame *protocol.Frame, setCell helpSetCel
 		if y >= y1 {
 			break
 		}
+		if i == 3 {
+			putHelpSpans(setCell, x0+2, y, width, []helpSpan{
+				keySpan("q/Esc/Enter/Space/Ctrl-c"),
+				textSpan(" dismiss"),
+			}, c.chrome.help)
+			continue
+		}
 		fg, style := c.chrome.help.fg, uint8(0)
 		switch i {
 		case 0:
 			fg, style = c.chrome.tooSmall, protocol.StyleBold
 		case 1, 2:
 			fg = c.chrome.help.keyFG
-		default:
-			fg = c.chrome.help.muted
 		}
 		putHelpText(setCell, x0+2, y, width, fitHelpText(line, width), fg, c.chrome.help.panelBG, style)
 	}

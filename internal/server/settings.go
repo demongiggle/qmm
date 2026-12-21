@@ -603,13 +603,25 @@ func (s *Server) settingsAdjust(c *clientConn, delta int) {
 	s.broadcast()
 }
 
-func settingsFooter(view settingsView) string {
+func settingsFooter(view settingsView) []helpSpan {
 	if view.scrollable {
 		first := view.top + 1
 		last := min(view.lineCount, view.top+view.contentRows)
-		return fmt.Sprintf(" ↑/↓ ←/→ r reload %d-%d/%d q close ", first, last, view.lineCount)
+		return []helpSpan{
+			textSpan(" "),
+			keySpan("↑/↓"), textSpan(" "),
+			keySpan("←/→"), textSpan(" "),
+			keySpan("r"), textSpan(fmt.Sprintf(" reload %d-%d/%d ", first, last, view.lineCount)),
+			keySpan("q"), textSpan(" close "),
+		}
 	}
-	return " ↑/↓ ←/→/Enter r reload q/Esc close "
+	return []helpSpan{
+		textSpan(" "),
+		keySpan("↑/↓"), textSpan(" "),
+		keySpan("←/→/Enter"), textSpan(" "),
+		keySpan("r"), textSpan(" reload "),
+		keySpan("q/Esc"), textSpan(" close "),
+	}
 }
 
 // drawSettings renders an opaque, categorized, scrollable settings page.
@@ -646,7 +658,7 @@ func (c *compositor) drawSettings(frame *protocol.Frame, setCell helpSetCell, co
 
 	titleWidth := max(0, x1-x0-3)
 	putHelpText(setCell, x0+2, y0, titleWidth, " QMM SETTINGS · PREFIX: Ctrl-a ", c.chrome.help.title, c.chrome.help.panelBG, protocol.StyleBold)
-	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(settingsFooter(view), titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
+	putHelpSpans(setCell, x0+2, y1, titleWidth, settingsFooter(view), c.chrome.help)
 
 	innerX := x0 + 2
 	width := menuContentWidth(cols, rows, compactMenuWidth, compactMenuHeight, view.scrollable)

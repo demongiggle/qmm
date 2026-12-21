@@ -597,7 +597,7 @@ func (c *compositor) drawHelp(frame *protocol.Frame, setCell helpSetCell, cols, 
 
 	titleWidth := max(0, x1-x0-3)
 	putHelpText(setCell, x0+2, y0, titleWidth, " QMM HELP · PREFIX: Ctrl-a ", c.chrome.help.title, c.chrome.help.panelBG, protocol.StyleBold)
-	putHelpText(setCell, x0+2, y1, titleWidth, helpFooter(view), c.chrome.help.muted, c.chrome.help.panelBG, 0)
+	putHelpSpans(setCell, x0+2, y1, titleWidth, helpFooterSpans(view), c.chrome.help)
 
 	innerX := x0 + 2
 	if view.scrollbarReserved {
@@ -660,13 +660,27 @@ func drawHelpFrame(setCell helpSetCell, x0, y0, x1, y1 int, h helpColors) {
 	setCell(x1, y1, '╯', h.border, h.panelBG, style)
 }
 
-func helpFooter(view helpView) string {
+func helpFooterSpans(view helpView) []helpSpan {
 	if !view.scrollable {
-		return " Esc/q close · any key closes "
+		return []helpSpan{
+			textSpan(" "),
+			keySpan("Esc/q"),
+			textSpan(" close · any key closes "),
+		}
 	}
 	first := view.top + 1
 	last := min(view.lineCount, view.top+view.contentRows)
-	return fmt.Sprintf(" q/Esc close · ↑/↓ · %d-%d/%d ", first, last, view.lineCount)
+	return []helpSpan{
+		textSpan(" "),
+		keySpan("q/Esc"),
+		textSpan(" close · "),
+		keySpan("↑/↓"),
+		textSpan(fmt.Sprintf(" · %d-%d/%d ", first, last, view.lineCount)),
+	}
+}
+
+func helpFooter(view helpView) string {
+	return helpSpansText(helpFooterSpans(view))
 }
 
 func drawHelpScrollbar(setCell helpSetCell, x, y, height int, view helpView, h helpColors) {
@@ -759,10 +773,7 @@ func fitHelpText(text string, width int) string {
 func putHelpText(setCell helpSetCell, x, y, width int, text string, fg, bg int32, style uint8) int {
 	pos := 0
 	for _, r := range text {
-		rw := uniseg.StringWidth(string(r))
-		if rw <= 0 {
-			rw = 1
-		}
+		rw := helpRuneWidth(r)
 		if pos+rw > width {
 			break
 		}
@@ -771,6 +782,81 @@ func putHelpText(setCell helpSetCell, x, y, width int, text string, fg, bg int32
 			setCell(x+pos+1, y, ' ', fg, bg, style)
 		}
 		pos += rw
+	}
+	return pos
+}
+
+// helpSpan is one segment of a menu footer or modal hint line. Key spans use a
+// softly emphasized color so shortcuts stand out from their descriptions.
+type helpSpan struct {
+	text string
+	key  bool
+}
+
+func keySpan(text string) helpSpan  { return helpSpan{text: text, key: true} }
+func textSpan(text string) helpSpan { return helpSpan{text: text} }
+
+func helpRuneWidth(r rune) int {
+	if rw := uniseg.StringWidth(string(r)); rw > 0 {
+		return rw
+	}
+	return 1
+}
+
+func helpSpansWidth(spans []helpSpan) int {
+	width := 0
+	for _, sp := range spans {
+		for _, r := range sp.text {
+			width += helpRuneWidth(r)
+		}
+	}
+	return width
+}
+
+func helpSpansText(spans []helpSpan) string {
+	var b strings.Builder
+	for _, sp := range spans {
+		b.WriteString(sp.text)
+	}
+	return b.String()
+}
+
+// putHelpSpans draws mixed key/description spans onto a menu panel row,
+// truncating with an ellipsis when the spans exceed width.
+func putHelpSpans(setCell helpSetCell, x, y, width int, spans []helpSpan, h helpColors) int {
+	if width <= 0 {
+		return 0
+	}
+	truncated := helpSpansWidth(spans) > width
+	limit := width
+	if truncated {
+		limit = width - 1
+	}
+	pos := 0
+	for _, sp := range spans {
+		fg := h.muted
+		if sp.key {
+			fg = h.footerKey
+		}
+		for _, r := range sp.text {
+			rw := helpRuneWidth(r)
+			if pos+rw > limit {
+				if truncated {
+					setCell(x+pos, y, '…', h.muted, h.panelBG, 0)
+					pos++
+				}
+				return pos
+			}
+			setCell(x+pos, y, r, fg, h.panelBG, 0)
+			if rw == 2 && pos+1 < limit {
+				setCell(x+pos+1, y, ' ', fg, h.panelBG, 0)
+			}
+			pos += rw
+		}
+	}
+	if truncated && pos < width {
+		setCell(x+pos, y, '…', h.muted, h.panelBG, 0)
+		pos++
 	}
 	return pos
 }

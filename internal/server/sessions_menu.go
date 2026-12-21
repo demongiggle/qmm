@@ -429,22 +429,49 @@ func buildSessionsMenuView(cols, rows, cursor, top int, list []protocol.SessionI
 	}
 }
 
-func sessionsMenuFooter(view sessionsMenuView, loading, naming, renaming bool) string {
+func sessionsMenuFooter(view sessionsMenuView, loading, naming, renaming bool) []helpSpan {
 	if renaming {
-		return " Type name · Enter rename · Esc cancel "
+		return []helpSpan{
+			textSpan(" Type name · "),
+			keySpan("Enter"), textSpan(" rename · "),
+			keySpan("Esc"), textSpan(" cancel "),
+		}
 	}
 	if naming {
-		return " Type name · Enter create · Esc back "
+		return []helpSpan{
+			textSpan(" Type name · "),
+			keySpan("Enter"), textSpan(" create · "),
+			keySpan("Esc"), textSpan(" back "),
+		}
 	}
 	if loading {
-		return " Scanning sessions… · q/Esc close "
+		return []helpSpan{
+			textSpan(" Scanning sessions… · "),
+			keySpan("q/Esc"), textSpan(" close "),
+		}
 	}
 	if view.scrollable {
 		first := view.top + 1
 		last := min(view.lineCount, view.top+view.contentRows)
-		return fmt.Sprintf(" ↑/↓ Enter switch · e rename · n new · r refresh · %d-%d/%d · q close ", first, last, view.lineCount)
+		return []helpSpan{
+			textSpan(" "),
+			keySpan("↑/↓"), textSpan(" "),
+			keySpan("Enter"), textSpan(" switch · "),
+			keySpan("e"), textSpan(" rename · "),
+			keySpan("n"), textSpan(" new · "),
+			keySpan("r"), textSpan(fmt.Sprintf(" refresh · %d-%d/%d · ", first, last, view.lineCount)),
+			keySpan("q"), textSpan(" close "),
+		}
 	}
-	return " ↑/↓ Enter switch · e rename · n new · r refresh · q/Esc close "
+	return []helpSpan{
+		textSpan(" "),
+		keySpan("↑/↓"), textSpan(" "),
+		keySpan("Enter"), textSpan(" switch · "),
+		keySpan("e"), textSpan(" rename · "),
+		keySpan("n"), textSpan(" new · "),
+		keySpan("r"), textSpan(" refresh · "),
+		keySpan("q/Esc"), textSpan(" close "),
+	}
 }
 
 func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell, cols, rows int, currentName string) {
@@ -461,9 +488,9 @@ func (c *compositor) drawSessionsMenu(frame *protocol.Frame, setCell helpSetCell
 	putHelpText(setCell, x0+2, y0, titleWidth, fitHelpText(title, titleWidth), c.chrome.help.title, c.chrome.help.panelBG, protocol.StyleBold)
 	footer := sessionsMenuFooter(view, c.sessionsLoading, c.sessionsNaming, c.sessionsRename != nil)
 	if c.sessionsPending {
-		footer = " Renaming… · Esc dismiss "
+		footer = []helpSpan{textSpan(" Renaming… · "), keySpan("Esc"), textSpan(" dismiss ")}
 	}
-	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(footer, titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
+	putHelpSpans(setCell, x0+2, y1, titleWidth, footer, c.chrome.help)
 
 	innerX := x0 + 2
 	width := menuContentWidth(cols, rows, compactMenuWidth, compactMenuHeight, view.scrollable)

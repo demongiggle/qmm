@@ -460,3 +460,162 @@ func TestMergeFramesKeepsCellsFromCoalescedFrames(t *testing.T) {
 		t.Error("merged frame lost newer cursor metadata")
 	}
 }
+
+func TestPutHelpSpansStylesKeysAndTruncates(t *testing.T) {
+	h := defaultChrome().help
+	canvas := newCellCanvas(12, 1, h.panelBG)
+	spans := []helpSpan{
+		textSpan(" "),
+		keySpan("r"),
+		textSpan(" reload "),
+		keySpan("q"),
+		textSpan(" close "),
+	}
+	used := putHelpSpans(canvas.set, 0, 0, 12, spans, h)
+	if used != 12 {
+		t.Fatalf("used = %d, want 12", used)
+	}
+	var got strings.Builder
+	for x := 0; x < 12; x++ {
+		got.WriteRune(canvas.cells[x].Ch)
+	}
+	if got.String() != " r reload q…" {
+		t.Fatalf("truncated text = %q, want %q", got.String(), " r reload q…")
+	}
+	for _, x := range []int{1, 10} {
+		cell := canvas.cells[x]
+		if cell.FG != h.footerKey || cell.BG != h.panelBG || cell.Style != 0 {
+			t.Errorf("key cell[%d] %q = FG:%d BG:%d Style:%d, want FG:%d BG:%d Style:0",
+				x, cell.Ch, cell.FG, cell.BG, cell.Style, h.footerKey, h.panelBG)
+		}
+	}
+	for _, x := range []int{0, 3, 11} {
+		cell := canvas.cells[x]
+		if cell.FG != h.muted || cell.BG != h.panelBG || cell.Style != 0 {
+			t.Errorf("muted cell[%d] %q = FG:%d BG:%d Style:%d, want FG:%d BG:%d Style:0",
+				x, cell.Ch, cell.FG, cell.BG, cell.Style, h.muted, h.panelBG)
+		}
+	}
+}
+
+func TestMenuFootersEmphasizeKeys(t *testing.T) {
+	helpW, helpH := helpMenuDimensions()
+	for _, themeID := range []string{"default", "ayu-dark"} {
+		t.Run(themeID, func(t *testing.T) {
+			sess := newTestSession()
+			setTheme(t, sess.opts(), themeID)
+			h := sess.opts().chrome().help
+			if h.footerKey == h.muted {
+				t.Fatalf("theme %s footerKey equals muted (%#x)", themeID, h.muted)
+			}
+
+			menus := []struct {
+				name       string
+				view       clientView
+				w, h       int
+				keyToken   string
+				mutedToken string
+			}{
+				{"help", clientView{menuView: menuView{menu: menuHelp}}, helpW, helpH, "q/Esc", "close"},
+				{"settings", clientView{menuView: menuView{menu: menuSettings}}, compactMenuWidth, compactMenuHeight, "r", "reload"},
+				{"sessions", clientView{menuView: menuView{menu: menuSessions}}, compactMenuWidth, compactMenuHeight, "Enter", "switch"},
+				{"layouts", clientView{menuView: menuView{menu: menuLayouts}}, compactMenuWidth, compactMenuHeight, "Enter", "restore"},
+				{"paste history", clientView{menuView: menuView{menu: menuPasteHistory, pasteEntries: []string{"hello"}}}, compactMenuWidth, compactMenuHeight, "Enter", "paste"},
+			}
+			for _, tc := range menus {
+				t.Run(tc.name, func(t *testing.T) {
+					v := tc.view
+					f := v.compose(sess, 90, 26, true)
+					x0, _, x1, y1 := helpBox(90, 26, tc.w, tc.h)
+					row := footerRowText(f, x0, x1, y1)
+					assertRowTokenColor(t, f, x0, y1, row, tc.keyToken, h.footerKey, h.panelBG)
+					assertRowTokenColor(t, f, x0, y1, row, tc.mutedToken, h.muted, h.panelBG)
+				})
+			}
+
+			t.Run("confirm modal", func(t *testing.T) {
+				v := clientView{confirmOpen: true}
+				f := v.compose(sess, 90, 26, true)
+				x0, y0, x1, y1 := confirmBox(90, 26, 3)
+				var hintY int
+				var row string
+				for y := y0 + 1; y < y1; y++ {
+					if r := footerRowText(f, x0, x1, y); strings.Contains(r, "shut down") {
+						hintY, row = y, r
+						break
+					}
+				}
+				if row == "" {
+					t.Fatalf("confirm hint row not found:\n%s", frameText(f))
+				}
+				assertRowTokenColor(t, f, x0, hintY, row, "y/Enter", h.footerKey, h.panelBG)
+				assertRowTokenColor(t, f, x0, hintY, row, "shut down", h.muted, h.panelBG)
+			})
+
+			t.Run("config warning modal", func(t *testing.T) {
+				v := clientView{configWarningOpen: true, configWarning: configWarning{Reason: "bad config", ConfigPath: "/tmp/cfg"}}
+				f := v.compose(sess, 90, 26, true)
+				x0, y0, x1, y1 := confirmBox(90, 26, 3)
+				var hintY int
+				var row string
+				for y := y0 + 1; y < y1; y++ {
+					if r := footerRowText(f, x0, x1, y); strings.Contains(r, "dismiss") {
+						hintY, row = y, r
+						break
+					}
+				}
+				if row == "" {
+					t.Fatalf("config warning hint row not found:\n%s", frameText(f))
+				}
+				assertRowTokenColor(t, f, x0, hintY, row, "q/Esc/Enter/Space/Ctrl-c", h.footerKey, h.panelBG)
+				assertRowTokenColor(t, f, x0, hintY, row, "dismiss", h.muted, h.panelBG)
+			})
+
+			t.Run("frozen warning modal", func(t *testing.T) {
+				v := clientView{frozenWarningOpen: true, frozenWarningText: "closing the session"}
+				f := v.compose(sess, 90, 26, true)
+				x0, y0, x1, y1 := confirmBox(90, 26, 4)
+				var hintY int
+				var row string
+				for y := y0 + 1; y < y1; y++ {
+					if r := footerRowText(f, x0, x1, y); strings.Contains(r, "dismiss") {
+						hintY, row = y, r
+						break
+					}
+				}
+				if row == "" {
+					t.Fatalf("frozen warning hint row not found:\n%s", frameText(f))
+				}
+				assertRowTokenColor(t, f, x0, hintY, row, "q/Esc/Enter", h.footerKey, h.panelBG)
+				assertRowTokenColor(t, f, x0, hintY, row, ": dismiss", h.muted, h.panelBG)
+			})
+		})
+	}
+}
+
+func footerRowText(f protocol.Frame, x0, x1, y int) string {
+	var b strings.Builder
+	for x := x0; x <= x1; x++ {
+		b.WriteRune(cellAt(f, x, y).Ch)
+	}
+	return b.String()
+}
+
+func assertRowTokenColor(t *testing.T, f protocol.Frame, x0, y int, row, token string, wantFG, wantBG int32) {
+	t.Helper()
+	idx := strings.Index(row, token)
+	if idx < 0 {
+		t.Fatalf("row %q missing %q", row, token)
+	}
+	colOffset := len([]rune(row[:idx]))
+	for i, r := range []rune(token) {
+		cell := cellAt(f, x0+colOffset+i, y)
+		if cell.Ch != r {
+			t.Fatalf("cell at x=%d y=%d = %q, want %q", x0+colOffset+i, y, cell.Ch, r)
+		}
+		if cell.FG != wantFG || cell.BG != wantBG || cell.Style != 0 {
+			t.Errorf("token %q char %q = FG:%#x BG:%#x Style:%d, want FG:%#x BG:%#x Style:0",
+				token, r, cell.FG, cell.BG, cell.Style, wantFG, wantBG)
+		}
+	}
+}

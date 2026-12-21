@@ -26,8 +26,9 @@ const (
 	colHelpHeader   = 81
 	colHelpKeyFG    = 228
 	colHelpKeyBG    = 238
-	colHelpFG       = 252
-	colHelpMuted    = 244
+	colHelpFG        = 252
+	colHelpMuted     = 244
+	colHelpFooterKey = 187
 
 	colConfirmBackdrop = colHelpBackdrop
 	colConfirmPanelBG  = colHelpPanelBG

@@ -159,6 +159,7 @@ func confirmBox(cols, rows, bodyLines int) (x0, y0, x1, y1 int) {
 
 type confirmLine struct {
 	text  string
+	spans []helpSpan
 	fg    int32
 	style uint8
 }
@@ -183,9 +184,9 @@ func (c *compositor) drawConfirm(frame *protocol.Frame, setCell helpSetCell, col
 
 	title := confirmTitle
 	lines := []confirmLine{
-		{confirmQuestion, c.chrome.help.fg, protocol.StyleBold},
-		{confirmDetail, c.chrome.help.fg, 0},
-		{confirmHint, c.chrome.help.muted, 0},
+		{text: confirmQuestion, fg: c.chrome.help.fg, style: protocol.StyleBold},
+		{text: confirmDetail, fg: c.chrome.help.fg},
+		{spans: confirmActionHintSpans("shut down")},
 	}
 	if c.confirmMode == confirmClosePane {
 		title = confirmPaneTitle
@@ -194,17 +195,17 @@ func (c *compositor) drawConfirm(frame *protocol.Frame, setCell helpSetCell, col
 			detail = confirmPaneDetailPrefix + c.confirmProcessName
 		}
 		lines = []confirmLine{
-			{confirmPaneQuestion, c.chrome.help.fg, protocol.StyleBold},
-			{detail, c.chrome.help.fg, 0},
-			{confirmPaneSettingsHint, c.chrome.help.muted, 0},
-			{confirmPaneHint, c.chrome.help.muted, 0},
+			{text: confirmPaneQuestion, fg: c.chrome.help.fg, style: protocol.StyleBold},
+			{text: detail, fg: c.chrome.help.fg},
+			{spans: []helpSpan{textSpan("Disable in Settings ("), keySpan("Ctrl-a s"), textSpan(")")}},
+			{spans: confirmActionHintSpans("close")},
 		}
 	} else if c.confirmMode == confirmRestart {
 		title = confirmRestartTitle
 		lines = []confirmLine{
-			{confirmRestartQuestion, c.chrome.help.fg, protocol.StyleBold},
-			{confirmRestartDetail, c.chrome.help.fg, 0},
-			{confirmRestartHint, c.chrome.help.muted, 0},
+			{text: confirmRestartQuestion, fg: c.chrome.help.fg, style: protocol.StyleBold},
+			{text: confirmRestartDetail, fg: c.chrome.help.fg},
+			{spans: confirmActionHintSpans("restart")},
 		}
 	}
 
@@ -225,7 +226,11 @@ func (c *compositor) drawConfirm(frame *protocol.Frame, setCell helpSetCell, col
 		if y >= y1 {
 			break
 		}
-		putConfirmLine(setCell, x0, x1, y, line.text, line.fg, line.style, c.chrome.help.panelBG)
+		if len(line.spans) > 0 {
+			putConfirmSpans(setCell, x0, x1, y, line.spans, c.chrome.help)
+		} else {
+			putConfirmLine(setCell, x0, x1, y, line.text, line.fg, line.style, c.chrome.help.panelBG)
+		}
 	}
 }
 
@@ -251,4 +256,18 @@ func putConfirmLine(setCell helpSetCell, x0, x1, y int, text string, fg int32, s
 	textWidth := uniseg.StringWidth(text)
 	offset := min(width, max(0, (width-textWidth)/2))
 	putHelpText(setCell, x0+2+offset, y, width-offset, text, fg, panelBG, style)
+}
+
+func putConfirmSpans(setCell helpSetCell, x0, x1, y int, spans []helpSpan, h helpColors) {
+	width := max(0, x1-x0-3)
+	textWidth := min(width, helpSpansWidth(spans))
+	offset := min(width, max(0, (width-textWidth)/2))
+	putHelpSpans(setCell, x0+2+offset, y, width-offset, spans, h)
+}
+
+func confirmActionHintSpans(action string) []helpSpan {
+	return []helpSpan{
+		keySpan("y/Enter"), textSpan(": " + action + "  "),
+		keySpan("n/Esc"), textSpan(": cancel"),
+	}
 }

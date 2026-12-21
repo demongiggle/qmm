@@ -12,7 +12,7 @@ import (
 // and shutdown dialogs.
 type helpColors struct {
 	backdrop, panelBG, border, title, header int32
-	keyFG, keyBG, fg, muted                  int32
+	keyFG, keyBG, fg, muted, footerKey       int32
 }
 
 // paneNumberColors is the palette used by the prefix+q pane-number overlay.
@@ -77,8 +77,9 @@ func defaultChrome() chrome {
 			header:   colHelpHeader,
 			keyFG:    colHelpKeyFG,
 			keyBG:    colHelpKeyBG,
-			fg:       colHelpFG,
-			muted:    colHelpMuted,
+			fg:        colHelpFG,
+			muted:     colHelpMuted,
+			footerKey: colHelpFooterKey,
 		},
 		paneNumber: paneNumberColors{
 			panelBG:      colPaneNumberPanelBG,
@@ -131,8 +132,9 @@ func chromeForPalette(p theme.Palette) chrome {
 		header:   readable(status, panel, text),
 		keyFG:    readable(warning, theme.Mix(panel, text, 0.12), text),
 		keyBG:    theme.Mix(panel, text, 0.12),
-		fg:       readable(text, panel, text),
-		muted:    readable(muted, panel, text),
+		fg:        readable(text, panel, text),
+		muted:     readable(muted, panel, text),
+		footerKey: readable(theme.Mix(text, warning, 0.35), panel, text),
 	}
 	selectionBG := theme.Mix(bg, status, 0.25)
 	settingsBG := theme.Mix(panel, text, 0.20)
@@ -164,8 +166,9 @@ func chromeForPalette(p theme.Palette) chrome {
 			header:   protocolRGB(help.header),
 			keyFG:    protocolRGB(help.keyFG),
 			keyBG:    protocolRGB(help.keyBG),
-			fg:       protocolRGB(help.fg),
-			muted:    protocolRGB(help.muted),
+			fg:        protocolRGB(help.fg),
+			muted:     protocolRGB(help.muted),
+			footerKey: protocolRGB(help.footerKey),
 		},
 		paneNumber: paneNumberColors{
 			panelBG:      protocolRGB(panel),

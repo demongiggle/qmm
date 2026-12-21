@@ -454,21 +454,47 @@ func buildLayoutsMenuView(cols, rows, cursor, top int, list []savedLayout, namin
 	}
 }
 
-func layoutsMenuFooter(view layoutsMenuView, naming bool, confirmOverwrite, confirmDelete bool) string {
+func layoutsMenuFooter(view layoutsMenuView, naming bool, confirmOverwrite, confirmDelete bool) []helpSpan {
 	switch {
 	case confirmOverwrite:
-		return " y overwrite · n/Esc cancel "
+		return []helpSpan{
+			textSpan(" "),
+			keySpan("y"), textSpan(" overwrite · "),
+			keySpan("n/Esc"), textSpan(" cancel "),
+		}
 	case confirmDelete:
-		return " y delete · n/Esc cancel "
+		return []helpSpan{
+			textSpan(" "),
+			keySpan("y"), textSpan(" delete · "),
+			keySpan("n/Esc"), textSpan(" cancel "),
+		}
 	case naming:
-		return " Type name · Enter save · Esc cancel "
+		return []helpSpan{
+			textSpan(" Type name · "),
+			keySpan("Enter"), textSpan(" save · "),
+			keySpan("Esc"), textSpan(" cancel "),
+		}
 	}
 	if view.scrollable {
 		first := view.top + 1
 		last := min(view.lineCount, view.top+view.contentRows)
-		return fmt.Sprintf(" ↑/↓ Enter restore · s save · d delete · %d-%d/%d · q close ", first, last, view.lineCount)
+		return []helpSpan{
+			textSpan(" "),
+			keySpan("↑/↓"), textSpan(" "),
+			keySpan("Enter"), textSpan(" restore · "),
+			keySpan("s"), textSpan(" save · "),
+			keySpan("d"), textSpan(fmt.Sprintf(" delete · %d-%d/%d · ", first, last, view.lineCount)),
+			keySpan("q"), textSpan(" close "),
+		}
 	}
-	return " ↑/↓ Enter restore · s save · d delete · q/Esc close "
+	return []helpSpan{
+		textSpan(" "),
+		keySpan("↑/↓"), textSpan(" "),
+		keySpan("Enter"), textSpan(" restore · "),
+		keySpan("s"), textSpan(" save · "),
+		keySpan("d"), textSpan(" delete · "),
+		keySpan("q/Esc"), textSpan(" close "),
+	}
 }
 
 func (c *compositor) drawLayoutsMenu(frame *protocol.Frame, setCell helpSetCell, cols, rows int, nextAuto string) {
@@ -483,7 +509,7 @@ func (c *compositor) drawLayoutsMenu(frame *protocol.Frame, setCell helpSetCell,
 	titleWidth := max(0, x1-x0-3)
 	putHelpText(setCell, x0+2, y0, titleWidth, " QMM LAYOUTS · PREFIX: Ctrl-a ", c.chrome.help.title, c.chrome.help.panelBG, protocol.StyleBold)
 	footer := layoutsMenuFooter(view, c.layoutsNaming, c.layoutsConfirmOverwrite != "", c.layoutsConfirmDelete != "")
-	putHelpText(setCell, x0+2, y1, titleWidth, fitHelpText(footer, titleWidth), c.chrome.help.muted, c.chrome.help.panelBG, 0)
+	putHelpSpans(setCell, x0+2, y1, titleWidth, footer, c.chrome.help)
 
 	innerX := x0 + 2
 	width := menuContentWidth(cols, rows, compactMenuWidth, compactMenuHeight, view.scrollable)

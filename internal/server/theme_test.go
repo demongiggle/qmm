@@ -45,7 +45,8 @@ func TestDefaultChromeMatchesLegacyColors(t *testing.T) {
 		t.Fatalf("default bars = %+v / %+v", c.statusBar, c.modeStatus)
 	}
 	if c.help.backdrop != colHelpBackdrop || c.help.panelBG != colHelpPanelBG ||
-		c.help.border != colHelpBorder || c.help.keyFG != colHelpKeyFG {
+		c.help.border != colHelpBorder || c.help.keyFG != colHelpKeyFG ||
+		c.help.footerKey != colHelpFooterKey {
 		t.Fatalf("default help chrome = %+v", c.help)
 	}
 	if c.paneNumber.activeBorder != colPaneNumberActiveBord || c.paneNumber.shadowBG != colPaneNumberShadowBG {
@@ -282,6 +283,12 @@ func TestEveryThemeChromeIsDistinctAndReadable(t *testing.T) {
 		}
 		if contrastRatio(c.help.fg, c.help.panelBG) < 3.0 {
 			t.Errorf("%s help text contrast too low", p.ID)
+		}
+		if contrastRatio(c.help.footerKey, c.help.panelBG) < 3.0 {
+			t.Errorf("%s help footer key contrast too low", p.ID)
+		}
+		if c.help.footerKey == c.help.muted {
+			t.Errorf("%s help footer key matches muted %#x", p.ID, c.help.muted)
 		}
 	}
 }

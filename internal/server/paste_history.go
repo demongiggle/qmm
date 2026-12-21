@@ -64,7 +64,12 @@ func (c *compositor) drawPasteHistory(frame *protocol.Frame, setCell helpSetCell
 	h := c.chrome.help
 	panelWidth := x1 - x0 - 3
 	putHelpText(setCell, x, y0, panelWidth, " Paste history ", h.title, h.panelBG, protocol.StyleBold)
-	putHelpText(setCell, x, y1, panelWidth, " ↑/↓ · Enter paste · Esc/q close ", h.muted, h.panelBG, 0)
+	putHelpSpans(setCell, x, y1, panelWidth, []helpSpan{
+		textSpan(" "),
+		keySpan("↑/↓"), textSpan(" · "),
+		keySpan("Enter"), textSpan(" paste · "),
+		keySpan("Esc/q"), textSpan(" close "),
+	}, h)
 
 	height := menuContentRows(cols, rows, compactMenuWidth, compactMenuHeight)
 	maxTop := max(0, len(c.pasteEntries)-height)
