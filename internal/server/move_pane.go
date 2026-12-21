@@ -158,8 +158,8 @@ func (s *session) movePaneToWindow(paneID, targetIdx int, area layout.Rect) bool
 			srcWin.zoomed = false
 		}
 		if srcWin.activePane == paneID {
-			if ids := srcWin.tree.Panes(); len(ids) > 0 {
-				srcWin.activePane = ids[0]
+			if fallback, ok := s.fallbackActivePane(srcWin, paneID); ok {
+				srcWin.activePane = fallback
 			}
 		}
 		w := &window{
@@ -197,8 +197,8 @@ func (s *session) movePaneToWindow(paneID, targetIdx int, area layout.Rect) bool
 			srcWin.zoomed = false
 		}
 		if srcWin.activePane == paneID {
-			if ids := srcWin.tree.Panes(); len(ids) > 0 {
-				srcWin.activePane = ids[0]
+			if fallback, ok := s.fallbackActivePane(srcWin, paneID); ok {
+				srcWin.activePane = fallback
 			}
 		}
 		s.windows.activate(dstWin)

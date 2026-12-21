@@ -93,6 +93,25 @@ func (s *session) windowPaneIDs(w *window) []int {
 	return ids
 }
 
+// fallbackActivePane picks the replacement active pane in w after removedID
+// leaves w's tree. It selects the previous pane in pane-number (creation)
+// order, or the first remaining pane when removedID was the first.
+func (s *session) fallbackActivePane(w *window, removedID int) (int, bool) {
+	ids := s.windowPaneIDs(w)
+	if len(ids) == 0 {
+		return 0, false
+	}
+	fallback := ids[0]
+	for _, id := range ids {
+		if id < removedID {
+			fallback = id
+		} else {
+			break
+		}
+	}
+	return fallback, true
+}
+
 // fgInfo inspects the foreground process group of the pane's PTY and returns
 // its command name and working directory (best effort; both may be empty).
 // Note: pgid from TCGETPGRP equals the process group leader's pid; if that

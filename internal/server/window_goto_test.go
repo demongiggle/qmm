@@ -51,7 +51,7 @@ func TestWindowCycleSkipsClosedNumbersAndWraps(t *testing.T) {
 	}
 }
 
-func TestActiveWindowExitSelectsLowestRemainingNumber(t *testing.T) {
+func TestActiveWindowExitSelectsPreviousOrFirst(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	addTestWindow(t, s, 2)
 	addTestWindow(t, s, 7)
@@ -64,8 +64,20 @@ func TestActiveWindowExitSelectsLowestRemainingNumber(t *testing.T) {
 		t.Fatal("closing window 7 ended a session with other windows")
 	}
 	tabs := behaviorFrame(t, c).Tabs
-	if len(tabs) != 2 || tabs[0].Index != 0 || !tabs[0].Active || tabs[1].Index != 2 || tabs[1].Active {
-		t.Fatalf("tabs after exit = %+v, want window 0 active and window 2 unchanged", tabs)
+	if len(tabs) != 2 || tabs[0].Index != 0 || tabs[0].Active || tabs[1].Index != 2 || !tabs[1].Active {
+		t.Fatalf("tabs after exit of window 7 = %+v, want previous window 2 active", tabs)
+	}
+
+	// Closing the first window moves focus to the new first window.
+	sendBehaviorInput(s, c, "\x010")
+	for _, id := range s.sess.windowAt(0).tree.Panes() {
+		if s.handlePaneExit(id) {
+			t.Fatal("closing window 0 ended a session with another window")
+		}
+	}
+	tabs = behaviorFrame(t, c).Tabs
+	if len(tabs) != 1 || tabs[0].Index != 2 || !tabs[0].Active {
+		t.Fatalf("tabs after exit of first window = %+v, want window 2 active", tabs)
 	}
 }
 

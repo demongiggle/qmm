@@ -588,3 +588,102 @@ func TestForceKillPaneWithoutClientKeepsOtherPanes(t *testing.T) {
 	}
 
 }
+
+func newThreePaneCreationOrderServer() *Server {
+	s, _ := newHelpServer(80, 24)
+	w := s.activeWindow()
+	// newHelpServer starts with panes 1 and 2 (DFS [1, 2]). Splitting pane 1
+	// yields DFS [1, 3, 2] while creation / prefix+q order is [1, 2, 3].
+	p3 := &pane{id: 3}
+	p3.initTerminal(39, 11)
+	s.sess.panes[3] = p3
+	w.tree.Split(1, 3, layout.Horizontal)
+	s.relayout()
+	return s
+}
+
+func TestPaneExitFocusesPreviousInCreationOrderUnlessFirst(t *testing.T) {
+	// Closing active pane 3 (#2) selects previous pane 2 (#1), not DFS neighbor 1.
+	s := newThreePaneCreationOrderServer()
+	w := s.activeWindow()
+	w.activePane = 3
+	if s.handlePaneExit(3) {
+		t.Fatal("closing pane 3 ended the session")
+	}
+	if w.activePane != 2 {
+		t.Fatalf("after closing pane 3, activePane = %d, want previous pane 2", w.activePane)
+	}
+	// Closing active pane 2 (#1) selects previous pane 1 (#0).
+	if s.handlePaneExit(2) {
+		t.Fatal("closing pane 2 ended the session")
+	}
+	if w.activePane != 1 {
+		t.Fatalf("after closing pane 2, activePane = %d, want previous pane 1", w.activePane)
+	}
+
+	// Closing the first pane (#0, ID 1) selects the new first pane (ID 2, not DFS neighbor 3).
+	s = newThreePaneCreationOrderServer()
+	w = s.activeWindow()
+	w.activePane = 1
+	if s.handlePaneExit(1) {
+		t.Fatal("closing first pane ended the session")
+	}
+	if w.activePane != 2 {
+		t.Fatalf("after closing first pane 1, activePane = %d, want new first pane 2", w.activePane)
+	}
+
+	// Closing an inactive pane leaves focus unchanged.
+	s = newThreePaneCreationOrderServer()
+	w = s.activeWindow()
+	w.activePane = 3
+	if s.handlePaneExit(2) {
+		t.Fatal("closing inactive pane ended the session")
+	}
+	if w.activePane != 3 {
+		t.Fatalf("after closing inactive pane 2, activePane = %d, want unchanged 3", w.activePane)
+	}
+
+	// Real sessions start pane IDs at 0; closing pane 1 must focus pane 0.
+	s0, _ := newHelpServer(80, 24)
+	p0 := &pane{id: 0}
+	p0.initTerminal(39, 23)
+	p1 := &pane{id: 1}
+	p1.initTerminal(39, 23)
+	s0.sess.panes = map[int]*pane{0: p0, 1: p1}
+	w0 := s0.activeWindow()
+	w0.tree = layout.New(0)
+	w0.tree.Split(0, 1, layout.Vertical)
+	w0.activePane = 1
+	if s0.handlePaneExit(1) {
+		t.Fatal("closing pane 1 ended the session")
+	}
+	if w0.activePane != 0 {
+		t.Fatalf("after closing pane 1, activePane = %d, want pane 0", w0.activePane)
+	}
+}
+
+func TestMovePaneUpdatesSourceActivePaneToPrevious(t *testing.T) {
+	s := newThreePaneCreationOrderServer()
+	w0 := s.activeWindow()
+	w0.activePane = 3
+	if !s.sess.movePaneToWindow(3, protocol.MoveTargetNew, s.contentRect()) {
+		t.Fatal("movePaneToWindow to new window failed")
+	}
+	if w0.activePane != 2 {
+		t.Fatalf("source window activePane after moving pane 3 = %d, want previous pane 2", w0.activePane)
+	}
+
+	s = newThreePaneCreationOrderServer()
+	w0 = s.activeWindow()
+	p4 := &pane{id: 4}
+	p4.initTerminal(80, 23)
+	s.sess.panes[4] = p4
+	s.sess.windows.insert(1, &window{tree: layout.New(4), activePane: 4, name: "win1"})
+	w0.activePane = 3
+	if !s.sess.movePaneToWindow(3, 1, s.contentRect()) {
+		t.Fatal("movePaneToWindow to existing window failed")
+	}
+	if w0.activePane != 2 {
+		t.Fatalf("source window activePane after moving pane 3 to win1 = %d, want previous pane 2", w0.activePane)
+	}
+}

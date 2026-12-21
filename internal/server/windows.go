@@ -80,22 +80,28 @@ func (w *windowList) activate(win *window) bool {
 }
 
 // remove selects the requested destination after a pane transfer. A normal
-// window close selects the lowest remaining number. A removed identity is
-// also cleared from last-window history.
+// close of the active window selects the previous window in tab order, or the
+// new first window when the first window closes; closing an inactive window
+// leaves focus unchanged. A removed identity is also cleared from last-window
+// history.
 func (w *windowList) remove(win, destination *window) {
 	i, found := w.position(win.number)
 	if !found || w.ordered[i] != win {
 		return
 	}
 	w.ordered = slices.Delete(w.ordered, i, i+1)
-	if destination == nil || w.at(destination.number) != destination {
-		destination = nil
-		if len(w.ordered) != 0 {
-			destination = w.ordered[0]
+	if destination != nil && w.at(destination.number) == destination {
+		w.active = destination
+	} else if w.active == win || w.active == nil {
+		if len(w.ordered) == 0 {
+			w.active = nil
+		} else if i > 0 {
+			w.active = w.ordered[i-1]
+		} else {
+			w.active = w.ordered[0]
 		}
 	}
-	w.active = destination
-	if w.last == win || w.last == destination {
+	if w.last == win || w.last == w.active {
 		w.last = nil
 	}
 }

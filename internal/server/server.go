@@ -513,8 +513,8 @@ func (s *Server) handlePaneExit(paneID int) bool {
 			return true
 		}
 	} else if target.activePane == paneID {
-		if ids := target.tree.Panes(); len(ids) > 0 {
-			target.activePane = ids[0]
+		if fallback, ok := s.sess.fallbackActivePane(target, paneID); ok {
+			target.activePane = fallback
 		}
 	}
 	s.relayout()
