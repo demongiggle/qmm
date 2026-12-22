@@ -95,9 +95,9 @@ func init() {
 	registerAction(func(t ActionTarget, m ActionWindowDragUpdate) { t.WindowDragUpdate(m.Slot) }, false, 0)
 	registerAction(func(t ActionTarget, m ActionWindowDragEnd) { t.WindowDragEnd(m.Slot) }, false, 0)
 	registerAction(func(t ActionTarget, _ ActionWindowDragCancel) { t.WindowDragCancel() }, false, 0)
-	registerAction(func(t ActionTarget, m ActionWheel) { t.Wheel(m.Delta) }, false, 0)
-	registerAction(func(t ActionTarget, m ActionSelectStart) { t.SelectStart(m.X, m.Y) }, false, 0)
-	registerAction(func(t ActionTarget, m ActionSelectUpdate) { t.SelectUpdate(m.X, m.Y) }, false, 0)
+	registerAction(func(t ActionTarget, m ActionWheel) { t.Wheel(m.Delta) }, true, 0)
+	registerAction(func(t ActionTarget, m ActionSelectStart) { t.SelectStart(m.X, m.Y) }, true, 0)
+	registerAction(func(t ActionTarget, m ActionSelectUpdate) { t.SelectUpdate(m.X, m.Y) }, true, 0)
 	registerAction(func(t ActionTarget, m ActionMovePanePreview) {
 		t.MovePanePreview(m.PaneID, m.TargetWindow, m.TargetPane)
 	}, false, 0)
@@ -106,7 +106,8 @@ func init() {
 }
 
 // DispatchAction applies a registered action after the server routes input
-// through its overlays. Frozen windows permit only navigation and creation.
+// through its overlays. Frozen windows permit only navigation, creation, and
+// read-only scroll/selection actions.
 func DispatchAction(target ActionTarget, msg any, frozen bool) {
 	entry := wireMessages[reflect.TypeOf(msg)]
 	if entry.action != nil && (!frozen || entry.allowedWhenFrozen) {

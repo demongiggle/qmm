@@ -32,12 +32,20 @@ func TestFrozenWindowBlocksInputAndLayoutAcrossClients(t *testing.T) {
 	if !w.frozen || peer.displayPanesOpen || !strings.Contains(frameText(*peer.frame), "Ctrl-A f to thaw") {
 		t.Fatal("freeze did not reach peer")
 	}
-	input(peer, "ignored\x01o\x01z\x01|\x01x\x01\x01")
-	for _, action := range []any{protocol.ActionCyclePane{}, protocol.ActionToggleZoom{}, protocol.ActionKillPane{}, protocol.ActionSplit{}, protocol.ActionWheel{Delta: -1}} {
+	input(peer, "ignored\x01o\x01z\x01|\x01x\x01]\x01=\x01\x01")
+	for _, action := range []any{
+		protocol.ActionFocus{X: 50, Y: 1},
+		protocol.ActionCyclePane{},
+		protocol.ActionToggleZoom{},
+		protocol.ActionKillPane{},
+		protocol.ActionSplit{},
+		protocol.ActionSplitAuto{},
+		protocol.ActionResizePane{Direction: protocol.DirRight, Delta: 2},
+	} {
 		s.handleClientMessage(clientMsg{peer, action})
 	}
-	if w.activePane != id || !w.zoomed || w.tree.Len() != 2 || peer.copyMode != nil {
-		t.Fatal("frozen window accepted an operation")
+	if w.activePane != id || !w.zoomed || w.tree.Len() != 2 || peer.menu == menuPasteHistory {
+		t.Fatal("frozen window accepted a mutating operation")
 	}
 	input(peer, "\x01n")
 	if s.sess.activeWindow().displayNumber() != 1 {
@@ -417,5 +425,191 @@ func TestConfirmYesRacesWithFrozenWindowShowWarning(t *testing.T) {
 			}
 			assertFrozenWarningDialog(t, c, tc.phrase)
 		})
+	}
+}
+
+func TestFrozenWindowAllowsCopyModeAndSearch(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+	w := s.activeWindow()
+	writePaneText(t, s, w.activePane, "alpha line\r\nfindme token\r\nomega line")
+	path := filepath.Join(t.TempDir(), "pane-input")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	s.sess.panes[w.activePane].ptmx = f
+
+	fireBinding(s, c, "f")
+	if !w.frozen {
+		t.Fatal("window did not freeze")
+	}
+
+	// Ctrl-a [ opens copy mode on the frozen window.
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\x01[")}})
+	if c.copyMode == nil || !c.copyMode.open {
+		t.Fatal("Ctrl-a [ did not open copy mode in a frozen window")
+	}
+	// Search forward and yank the matching line.
+	for _, seq := range []string{"g", "g", "/", "f", "i", "n", "d", "m", "e", "\r", "y"} {
+		s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte(seq)}})
+	}
+	if c.copyMode != nil && c.copyMode.open {
+		t.Fatal("yank did not close copy mode in a frozen window")
+	}
+	clip, ok := queuedClipboard(c)
+	if !ok || clip.Text != "findme token" {
+		t.Fatalf("clipboard = %+v (ok=%v), want %q", clip, ok, "findme token")
+	}
+	if len(s.pasteHistory) == 0 || s.pasteHistory[0] != "findme token" {
+		t.Fatalf("pasteHistory = %v, want %q at head", s.pasteHistory, "findme token")
+	}
+	if !w.frozen {
+		t.Fatal("copy mode thawed the frozen window")
+	}
+	if c.frame == nil || !strings.Contains(frameText(*c.frame), "Frozen · Ctrl-A f to thaw") {
+		t.Fatalf("closing copy mode did not restore frozen status bar:\n%s", frameText(*c.frame))
+	}
+
+	// Copy mode opened before a peer freezes the window stays open.
+	fireBinding(s, peer, "f") // thaw
+	fireBinding(s, c, "[")
+	if c.copyMode == nil || !c.copyMode.open {
+		t.Fatal("copy mode did not open")
+	}
+	fireBinding(s, peer, "f") // peer freezes again
+	if !w.frozen || c.copyMode == nil || !c.copyMode.open {
+		t.Fatal("peer freeze closed an active copy mode")
+	}
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("q")}})
+	if c.copyMode != nil && c.copyMode.open {
+		t.Fatal("q did not close copy mode")
+	}
+
+	if data, err := os.ReadFile(path); err != nil || len(data) != 0 {
+		t.Fatalf("input leaked to frozen pane: %q, err %v", data, err)
+	}
+}
+
+func TestFrozenWindowAllowsMouseSelectionAndWheel(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	w := s.activeWindow()
+	writePaneText(t, s, 1, "left pane hello")
+	writePaneText(t, s, 2, "right pane world")
+	path := filepath.Join(t.TempDir(), "pane-input")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	s.sess.panes[1].ptmx = f
+	s.sess.panes[2].ptmx = f
+
+	w.frozen = true
+	s.broadcast()
+
+	// Left-drag select on the inactive pane (pane 2, x>=41) without changing focus.
+	r2 := s.paneRects()[2]
+	s.handleClientMessage(clientMsg{c, protocol.ActionSelectStart{X: r2.X, Y: r2.Y}})
+	s.handleClientMessage(clientMsg{c, protocol.ActionSelectUpdate{X: r2.X + 9, Y: r2.Y}})
+	if c.selection == nil || c.selection.paneID != 2 {
+		t.Fatalf("selection = %+v, want pane 2", c.selection)
+	}
+	if w.activePane != 1 {
+		t.Fatalf("activePane = %d, want 1", w.activePane)
+	}
+	// Copy with configured copy key (Ctrl-Y via KeyEvent).
+	s.handleClientMessage(clientMsg{c, protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'y', Mods: protocol.ModCtrl}})
+	if c.selection != nil {
+		t.Fatal("copy key did not clear mouse selection")
+	}
+	clip, ok := queuedClipboard(c)
+	if !ok || clip.Text != "right pane" {
+		t.Fatalf("clipboard = %+v (ok=%v), want %q", clip, ok, "right pane")
+	}
+
+	// Non-copy key clears selection without leaking bytes to the frozen pane.
+	s.handleClientMessage(clientMsg{c, protocol.ActionSelectStart{X: 0, Y: 0}})
+	s.handleClientMessage(clientMsg{c, protocol.ActionSelectUpdate{X: 3, Y: 0}})
+	if c.selection == nil {
+		t.Fatal("selection did not start on active frozen pane")
+	}
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("z")}})
+	if c.selection != nil {
+		t.Fatal("non-copy key did not clear selection")
+	}
+
+	// Wheel-up enters copy mode on the frozen pane; wheel-down at bottom exits.
+	s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: -1}})
+	if c.copyMode == nil || !c.copyMode.open {
+		t.Fatal("wheel-up did not open copy mode on frozen window")
+	}
+	s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: 1}})
+	if c.copyMode != nil && c.copyMode.open {
+		t.Fatal("wheel-down at bottom did not close copy mode on frozen window")
+	}
+
+	if data, err := os.ReadFile(path); err != nil || len(data) != 0 {
+		t.Fatalf("input leaked to frozen panes: %q, err %v", data, err)
+	}
+}
+
+func TestFrozenWindowAllowsSettingsAndLayoutsMenus(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+	s.layoutsPath = filepath.Join(t.TempDir(), "layouts.toml")
+	w := s.activeWindow()
+	w.frozen = true
+	s.broadcast()
+
+	// Ctrl-a s opens settings and allows changing options without thawing.
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\x01s")}})
+	if c.menu != menuSettings {
+		t.Fatal("Ctrl-a s did not open settings in a frozen window")
+	}
+	beforeClock := s.sess.opts().showClock()
+	// Move to Status clock (second option) and toggle it.
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("j")}})
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte(" ")}})
+	if s.sess.opts().showClock() == beforeClock {
+		t.Fatal("settings option did not toggle while window was frozen")
+	}
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("q")}})
+	if c.menu != menuNone || !w.frozen {
+		t.Fatalf("after closing settings: menu=%v frozen=%v", c.menu, w.frozen)
+	}
+
+	// Ctrl-a L opens saved layouts and allows saving the frozen window's layout.
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\x01L")}})
+	if c.menu != menuLayouts {
+		t.Fatal("Ctrl-a L did not open saved layouts in a frozen window")
+	}
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("s")}})
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("frozen-snap\r")}})
+	if layoutIndex(s.layouts, "frozen-snap") < 0 {
+		t.Fatalf("saving layout from frozen window failed: layouts=%+v err=%q", s.layouts, c.layoutsError)
+	}
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("q")}})
+	if c.menu != menuNone || !w.frozen {
+		t.Fatalf("after closing layouts: menu=%v frozen=%v", c.menu, w.frozen)
+	}
+
+	// Paste history remains blocked in a frozen window and closes if a peer freezes.
+	s.pasteHistory = []string{"hello"}
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\x01=" )}})
+	if c.menu == menuPasteHistory {
+		t.Fatal("Ctrl-a = opened paste history in a frozen window")
+	}
+	fireBinding(s, peer, "f") // thaw
+	fireBinding(s, c, "=")
+	if c.menu != menuPasteHistory {
+		t.Fatal("Ctrl-a = did not open paste history when thawed")
+	}
+	fireBinding(s, peer, "f") // freeze again
+	if c.menu == menuPasteHistory {
+		t.Fatal("peer freeze did not close paste history")
 	}
 }

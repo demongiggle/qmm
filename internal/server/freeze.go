@@ -20,29 +20,31 @@ func (s *Server) toggleWindowFreeze(_ *clientConn) {
 	s.broadcast()
 }
 
-// Only session navigation and the thaw command are available in a frozen window.
+// Session navigation, thaw, read-only copy/scrollback, and non-mutating menus
+// remain available in a frozen window.
 func frozenWindowBinding(seq string) bool {
 	switch seq {
-	case "f", "c", "n", "p", "l", "S", "?", "d", "`":
+	case "f", "c", "n", "p", "l", "S", "L", "s", "[", "?", "d", "`":
 		return true
 	}
 	return len(seq) == 1 && seq[0] >= '0' && seq[0] <= '9'
 }
 
-// Drop pane-local modes before composing the frozen view. A peer may have
-// frozen the window or navigated here while these interactions were open.
+// Drop mutating pane-local modes before composing the frozen view. A peer may
+// have frozen the window or navigated here while these interactions were open.
 func (c *clientConn) cancelFrozenWindowInteractions() {
 	c.drag = nil
 	c.paneMove = nil
 	c.windowDrag = nil
-	c.selection = nil
-	for _, kind := range []overlayKind{overlayCopy, overlayPaneNumbers, overlayConfirm} {
+	for _, kind := range []overlayKind{overlayPaneNumbers, overlayConfirm} {
 		if overlayFor(kind).active(&c.clientView) {
 			c.closeOverlay(kind)
 		}
 	}
 	c.clearRepeat()
-	if c.menu != menuNone && c.menu != menuHelp && c.menu != menuSessions {
+	switch c.menu {
+	case menuNone, menuHelp, menuSessions, menuSettings, menuLayouts:
+	default:
 		c.closeOverlay(c.menu)
 	}
 }

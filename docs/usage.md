@@ -39,10 +39,14 @@ immediately, so the next keystrokes go to the shell you just opened.
 
 Press `Ctrl-a` `f` to freeze a window for every attached client. Output keeps
 updating, and the split layout and zoom stay in place. A frozen tab shows
-`[F]`. The active window displays **Frozen · Ctrl-A f to thaw**. You can
-switch windows, open help or detach while it is frozen. Thaw the window to
-type, paste or edit its panes again. Freeze lasts for the live window's
-lifetime. A window created from a saved layout starts editable.
+`[F]`. The active window displays **Frozen · Ctrl-A f to thaw**. Read-only and
+non-mutating actions remain available while frozen: copy mode (`Ctrl-a` `[`),
+mouse text selection and copy, mouse-wheel scrollback, switching or creating
+windows, drop-down panel (`Ctrl-a` `` ` ``), settings (`Ctrl-a` `s`), saved
+layouts (`Ctrl-a` `L`), sessions (`Ctrl-a` `S`), help (`Ctrl-a` `?`), and
+detach (`Ctrl-a` `d`). Thaw the window to type, paste, change focus, or edit
+its panes again. Freeze lasts for the live window's lifetime. A window created
+from a saved layout starts editable.
 
 `Ctrl-a` `&`, `Ctrl-a` `R`, and `Ctrl-a` `x` on the last pane while any
 window is frozen are blocked and show a **FROZEN WINDOWS** dialog explaining

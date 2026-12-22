@@ -14,11 +14,28 @@ import (
 
 type focusActionTarget struct {
 	ActionTarget
-	x, y int
+	x, y       int
+	wheelDelta int
+	selStartX  int
+	selStartY  int
+	selUpdateX int
+	selUpdateY int
 }
 
 func (t *focusActionTarget) Focus(x, y int) {
 	t.x, t.y = x, y
+}
+
+func (t *focusActionTarget) Wheel(delta int) {
+	t.wheelDelta = delta
+}
+
+func (t *focusActionTarget) SelectStart(x, y int) {
+	t.selStartX, t.selStartY = x, y
+}
+
+func (t *focusActionTarget) SelectUpdate(x, y int) {
+	t.selUpdateX, t.selUpdateY = x, y
 }
 
 func TestRegisteredActionDecodesAndDispatches(t *testing.T) {
@@ -39,6 +56,14 @@ func TestRegisteredActionDecodesAndDispatches(t *testing.T) {
 	DispatchAction(target, action, false)
 	if target.x != 4 || target.y != 7 {
 		t.Fatalf("focus = (%d, %d), want (4, 7)", target.x, target.y)
+	}
+
+	// Read-only wheel and selection actions dispatch even when frozen.
+	DispatchAction(target, ActionWheel{Delta: -3}, true)
+	DispatchAction(target, ActionSelectStart{X: 2, Y: 5}, true)
+	DispatchAction(target, ActionSelectUpdate{X: 8, Y: 6}, true)
+	if target.wheelDelta != -3 || target.selStartX != 2 || target.selStartY != 5 || target.selUpdateX != 8 || target.selUpdateY != 6 {
+		t.Fatalf("frozen read-only actions not dispatched: %+v", target)
 	}
 }
 
