@@ -19,13 +19,13 @@ const (
 	colBarActiveFG  = 16
 	colTooSmall     = 203
 
-	colHelpBackdrop = 233
-	colHelpPanelBG  = 235
-	colHelpBorder   = 39
-	colHelpTitle    = 46
-	colHelpHeader   = 81
-	colHelpKeyFG    = 228
-	colHelpKeyBG    = 238
+	colHelpBackdrop  = 233
+	colHelpPanelBG   = 235
+	colHelpBorder    = 39
+	colHelpTitle     = 46
+	colHelpHeader    = 81
+	colHelpKeyFG     = 228
+	colHelpKeyBG     = 238
 	colHelpFG        = 252
 	colHelpMuted     = 244
 	colHelpFooterKey = 187
