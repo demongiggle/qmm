@@ -50,12 +50,9 @@ func (g paneGeometry) splitRects() map[int]layout.Rect {
 	return g.tree.Compute(g.area)
 }
 
-// paneRects are the committed viewports for hit testing, copy and selection.
-func (s *Server) paneRects() map[int]layout.Rect {
-	if s.dropdownOpen() {
-		_, inner := s.dropdownRects()
-		return map[int]layout.Rect{s.sess.dropdown.pane.id: inner}
-	}
+// windowPaneRects returns the active window's committed pane viewports,
+// ignoring whether the drop-down panel is open.
+func (s *Server) windowPaneRects() map[int]layout.Rect {
 	w := s.activeWindow()
 	if w == nil {
 		return nil
@@ -68,6 +65,15 @@ func (s *Server) paneRects() map[int]layout.Rect {
 		return map[int]layout.Rect{z.paneID: z.inner}
 	}
 	return g.splitRects()
+}
+
+// paneRects are the committed viewports for hit testing, copy and selection.
+func (s *Server) paneRects() map[int]layout.Rect {
+	if s.dropdownOpen() {
+		_, inner := s.dropdownRects()
+		return map[int]layout.Rect{s.sess.dropdown.pane.id: inner}
+	}
+	return s.windowPaneRects()
 }
 
 // zoomMarginPercent is the margin left on each side of a floating zoomed

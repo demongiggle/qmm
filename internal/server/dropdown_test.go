@@ -177,7 +177,7 @@ func TestDropdownModalFocusIsolation(t *testing.T) {
 	origWin := s.activeWindow()
 	origActivePane := origWin.activePane
 	origPaneCount := origWin.tree.Len()
-	for _, seq := range []string{"c", "|", "-", "o", "q", "m", "x", "z", "f", "L", "S", "\x1b[1;2C", "\x1b[1;2D"} {
+	for _, seq := range []string{"c", "|", "-", "q", "m", "x", "z", "f", "L", "S", "\x1b[1;2C", "\x1b[1;2D"} {
 		fireBinding(s, c, seq)
 	}
 	if s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.tree.Len() != origPaneCount {
@@ -188,19 +188,21 @@ func TestDropdownModalFocusIsolation(t *testing.T) {
 			origWin.zoomed, origWin.frozen, c.displayPanesOpen, c.paneMove != nil, c.menu)
 	}
 
-	// Non-switching pointer actions targeting underlying panes/splitters/tabs are swallowed.
-	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: 60, Y: 15}})
+	// Non-switching pointer actions targeting underlying panes/splitters/tabs are swallowed,
+	// and clicking inside the drop-down panel (inner or border) keeps it open.
+	outer, inner := s.dropdownRects()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: inner.X, Y: inner.Y}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: outer.X, Y: outer.Bottom() - 1}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionNewWindow{}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionTogglePaneZoom{PaneID: 1}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionDragStart{Splitter: 0}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWindowDragStart{Index: 0, Slot: 1}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: 0, Y: 15}}) // outside dropdown
-	if s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.zoomed || c.drag != nil || c.windowDrag != nil || c.selection != nil {
-		t.Fatalf("pointer actions outside dropdown affected underlying state or started out-of-bounds selection")
+	if !s.dropdownOpen() || s.activeWindow() != origWin || origWin.activePane != origActivePane || origWin.zoomed || c.drag != nil || c.windowDrag != nil || c.selection != nil {
+		t.Fatalf("pointer actions affected underlying state or started out-of-bounds selection")
 	}
 
 	// Mouse selection INSIDE the drop-down panel works, and hiding drops it.
-	_, inner := s.dropdownRects()
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: inner.X + 3, Y: inner.Y}})
 	if c.selection == nil || c.selection.paneID != s.sess.dropdown.pane.id {
@@ -219,14 +221,16 @@ func TestDropdownModalFocusIsolation(t *testing.T) {
 		t.Fatalf("prefix+] did not paste into dropdown pane, got %q", got)
 	}
 
-	// Wheel-up enters copy mode scoped to the dropdown pane; clicks outside are swallowed.
+	// Wheel-up enters copy mode scoped to the dropdown pane; clicks inside the dropdown panel
+	// (including its border) keep dropdown copy mode open.
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
 	if c.copyMode == nil || !c.copyMode.open || c.copyMode.paneID != s.sess.dropdown.pane.id {
 		t.Fatalf("wheel-up did not open copy mode on dropdown pane: %+v", c.copyMode)
 	}
-	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: 0, Y: 20}})
-	if c.copyMode == nil || !c.copyMode.open {
-		t.Fatal("click outside dropdown panel should not dismiss dropdown copy mode")
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: inner.X, Y: inner.Y}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: outer.X, Y: outer.Bottom() - 1}})
+	if c.copyMode == nil || !c.copyMode.open || !s.dropdownOpen() {
+		t.Fatal("click inside dropdown panel should not dismiss dropdown copy mode")
 	}
 	// Leave copy mode, then verify allowed menus (help, settings) open and close cleanly.
 	s.handleInput(c, []byte("q"))
@@ -553,6 +557,258 @@ func TestDropdownShellExitHidesWithoutShutdown(t *testing.T) {
 	}
 }
 
+func TestDropdownPaneSwitchHidesPanel(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+
+	w := s.activeWindow()
+	p1ID, p2ID := 1, 2
+	p1Ptmx, err := os.CreateTemp(t.TempDir(), "p1-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p1Ptmx.Close()
+	s.sess.panes[p1ID].ptmx = p1Ptmx
+
+	p2Ptmx, err := os.CreateTemp(t.TempDir(), "p2-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2Ptmx.Close()
+	p2 := s.sess.panes[p2ID]
+	p2.ptmx = p2Ptmx
+	w.activePane = p1ID
+	s.relayout()
+
+	dropPane, _ := attachTestDropdownPane(t, s, "drop-content")
+	reopen := func() {
+		t.Helper()
+		s.sess.dropdown.open = true
+		s.needFull = true
+		s.broadcast()
+		if !s.dropdownOpen() {
+			t.Fatal("expected dropdown to be open")
+		}
+	}
+
+	// Single-pane window: Ctrl-a o folds the drop-down (acting like Ctrl-a `) and returns focus to its pane.
+	soloPtmx, err := os.CreateTemp(t.TempDir(), "solo-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer soloPtmx.Close()
+	soloID := 99
+	soloPane := &pane{id: soloID, ptmx: soloPtmx, vt: vt10x.New(vt10x.WithSize(80, 23))}
+	s.sess.panes[soloID] = soloPane
+	soloWin := &window{tree: layout.New(soloID), activePane: soloID, name: "solo"}
+	s.sess.windows.insert(1, soloWin)
+	s.sess.windows.activate(soloWin)
+	reopen()
+	s.handleInput(c, []byte{0x01, 'o'})
+	if s.dropdownOpen() || soloWin.activePane != soloID || s.sess.dropdown.pane != dropPane {
+		t.Fatalf("Ctrl-a o on single pane: open=%v active=%d dropdownPane=%v", s.dropdownOpen(), soloWin.activePane, s.sess.dropdown.pane)
+	}
+	s.handleInput(c, []byte("solo"))
+	if got := readFileString(t, soloPtmx); got != "solo" {
+		t.Fatalf("solo pane got %q after single-pane Ctrl-a o, want %q", got, "solo")
+	}
+
+	// Switch back to the 2-pane window (pane 1 and pane 2).
+	s.sess.windows.activate(w)
+	w.activePane = p1ID
+
+	// Structured KeyEvent Ctrl-a o folds dropdown, switches to pane 2, hides dropdown on peer,
+	// clears dropdown selection / peer copy mode, and routes typing to pane 2.
+	reopen()
+	_, inner := s.dropdownRects()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
+	s.handleClientMessage(clientMsg{cli: peer, msg: protocol.ActionWheel{Delta: -1}})
+	if c.selection == nil || peer.copyMode == nil || !peer.copyMode.open {
+		t.Fatal("expected dropdown selection and peer copy mode before pane switch")
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'o'}})
+	if s.dropdownOpen() {
+		t.Fatal("Ctrl-a o did not fold dropdown")
+	}
+	if w.activePane != p2ID {
+		t.Fatalf("activePane after Ctrl-a o = %d, want %d", w.activePane, p2ID)
+	}
+	if s.sess.dropdown.pane != dropPane {
+		t.Fatal("Ctrl-a o must keep dropdown shell alive")
+	}
+	if c.selection != nil || (peer.copyMode != nil && peer.copyMode.open) {
+		t.Fatalf("dropdown selection/copy mode survived Ctrl-a o: sel=%v copy=%v", c.selection, peer.copyMode)
+	}
+	if strings.Contains(frameText(*c.frame), "Drop-down") || strings.Contains(frameText(*peer.frame), "Drop-down") {
+		t.Fatal("dropdown still rendered on client or peer after Ctrl-a o")
+	}
+	s.handleInput(c, []byte("to-p2"))
+	if got := readFileString(t, p2Ptmx); got != "to-p2" {
+		t.Fatalf("pane 2 got %q after Ctrl-a o, want %q", got, "to-p2")
+	}
+
+	// Protocol ActionCyclePane also folds dropdown and switches back to pane 1.
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionCyclePane{}})
+	if s.dropdownOpen() || w.activePane != p1ID {
+		t.Fatalf("ActionCyclePane: open=%v active=%d, want closed + %d", s.dropdownOpen(), w.activePane, p1ID)
+	}
+
+	// Zoomed window: Ctrl-a o folds dropdown, switches to pane 2, and resizes zoomed pane 2.
+	w.zoomed = true
+	s.relayout()
+	reopen()
+	s.handleInput(c, []byte{0x01, 'o'})
+	if s.dropdownOpen() || w.activePane != p2ID || !w.zoomed {
+		t.Fatalf("Ctrl-a o on zoomed window: open=%v active=%d zoomed=%v", s.dropdownOpen(), w.activePane, w.zoomed)
+	}
+	_, zoomInner := zoomRects(80, 23)
+	if cols, rows := p2.vt.Size(); cols != zoomInner.W || rows != zoomInner.H {
+		t.Fatalf("zoomed pane 2 size = %dx%d, want %dx%d", cols, rows, zoomInner.W, zoomInner.H)
+	}
+	w.zoomed = false
+	s.relayout()
+
+	// Frozen window: Ctrl-a o and ActionCyclePane do not mutate the frozen window.
+	w.frozen = true
+	reopen()
+	s.handleInput(c, []byte{0x01, 'o'})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionCyclePane{}})
+	if !s.dropdownOpen() || w.activePane != p2ID || !w.frozen {
+		t.Fatalf("frozen window mutated by pane switch: open=%v active=%d frozen=%v", s.dropdownOpen(), w.activePane, w.frozen)
+	}
+}
+
+func TestDropdownMouseClickPaneFoldsAndFocuses(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	peer := newHelpClient()
+	s.clients[peer] = struct{}{}
+
+	w := s.activeWindow()
+	p1ID, p2ID := 1, 2
+	p1Ptmx, err := os.CreateTemp(t.TempDir(), "p1-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p1Ptmx.Close()
+	s.sess.panes[p1ID].ptmx = p1Ptmx
+
+	p2Ptmx, err := os.CreateTemp(t.TempDir(), "p2-ptmx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2Ptmx.Close()
+	s.sess.panes[p2ID].ptmx = p2Ptmx
+	w.activePane = p1ID
+	s.relayout()
+
+	dropPane, _ := attachTestDropdownPane(t, s, "drop-click")
+	reopen := func() {
+		t.Helper()
+		s.sess.dropdown.open = true
+		s.needFull = true
+		s.broadcast()
+		if !s.dropdownOpen() {
+			t.Fatal("expected dropdown to be open")
+		}
+	}
+
+	outer, inner := s.dropdownRects()
+	rects := s.windowPaneRects()
+	r1, r2 := rects[p1ID], rects[p2ID]
+	splitterX := r1.Right()
+	belowY := outer.Bottom() + 2
+
+	// Clicking inside dropdown inner, on its border, or on the exposed splitter keeps dropdown open.
+	reopen()
+	for _, pt := range [][2]int{
+		{inner.X + 1, inner.Y + 1},
+		{outer.X, outer.Y},
+		{outer.Right() - 1, outer.Bottom() - 1},
+		{outer.X + 2, outer.Bottom() - 1},
+		{splitterX, belowY},
+	} {
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: pt[0], Y: pt[1]}})
+		if !s.dropdownOpen() || w.activePane != p1ID {
+			t.Fatalf("click at %v should keep dropdown open and activePane=%d: open=%v active=%d",
+				pt, p1ID, s.dropdownOpen(), w.activePane)
+		}
+	}
+
+	// Clicking exposed inactive pane 2 folds dropdown, focuses pane 2, keeps dropdown alive,
+	// clears dropdown selection and peer copy mode, and routes typing to pane 2.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
+	s.handleClientMessage(clientMsg{cli: peer, msg: protocol.ActionWheel{Delta: -1}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r2.X + 2, Y: belowY}})
+	if s.dropdownOpen() || w.activePane != p2ID || s.sess.dropdown.pane != dropPane {
+		t.Fatalf("click pane 2: open=%v active=%d dropPane=%v", s.dropdownOpen(), w.activePane, s.sess.dropdown.pane)
+	}
+	if c.selection != nil || (peer.copyMode != nil && peer.copyMode.open) {
+		t.Fatalf("dropdown selection/copy mode survived click on pane 2: sel=%v copy=%v", c.selection, peer.copyMode)
+	}
+	if strings.Contains(frameText(*c.frame), "Drop-down") || strings.Contains(frameText(*peer.frame), "Drop-down") {
+		t.Fatal("dropdown still rendered after mouse click on pane 2")
+	}
+	s.handleInput(c, []byte("click-p2"))
+	if got := readFileString(t, p2Ptmx); got != "click-p2" {
+		t.Fatalf("pane 2 got %q after click, want %q", got, "click-p2")
+	}
+
+	// Clicking exposed already-active pane 2 also folds dropdown and returns focus to pane 2.
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r2.X + 2, Y: belowY}})
+	if s.dropdownOpen() || w.activePane != p2ID {
+		t.Fatalf("click already-active pane 2: open=%v active=%d", s.dropdownOpen(), w.activePane)
+	}
+	s.handleInput(c, []byte("!"))
+	if got := readFileString(t, p2Ptmx); got != "click-p2!" {
+		t.Fatalf("pane 2 got %q after re-click, want %q", got, "click-p2!")
+	}
+
+	// Clicking exposed pane 1 while local client is in dropdown copy mode closes copy mode,
+	// folds dropdown, and focuses pane 1.
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
+	if c.copyMode == nil || !c.copyMode.open {
+		t.Fatal("expected dropdown copy mode to be open")
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r1.X + 2, Y: belowY}})
+	if s.dropdownOpen() || w.activePane != p1ID || (c.copyMode != nil && c.copyMode.open) {
+		t.Fatalf("click pane 1 from dropdown copy mode: open=%v active=%d copy=%v", s.dropdownOpen(), w.activePane, c.copyMode)
+	}
+	s.handleInput(c, []byte("from-copy"))
+	if got := readFileString(t, p1Ptmx); got != "from-copy" {
+		t.Fatalf("pane 1 got %q after click from copy mode, want %q", got, "from-copy")
+	}
+
+	// Zoomed window: clicking inside the exposed zoomed pane folds dropdown and keeps zoom;
+	// clicking the 2% margin outside the zoomed pane keeps dropdown open.
+	w.zoomed = true
+	s.relayout()
+	reopen()
+	_, zoomInner := zoomRects(80, 23)
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: 0, Y: belowY}})
+	if !s.dropdownOpen() || w.activePane != p1ID || !w.zoomed {
+		t.Fatalf("click outside zoomed inner rect should keep dropdown open: open=%v active=%d zoomed=%v", s.dropdownOpen(), w.activePane, w.zoomed)
+	}
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: zoomInner.X + 5, Y: belowY}})
+	if s.dropdownOpen() || w.activePane != p1ID || !w.zoomed {
+		t.Fatalf("click exposed zoomed pane: open=%v active=%d zoomed=%v", s.dropdownOpen(), w.activePane, w.zoomed)
+	}
+	w.zoomed = false
+	s.relayout()
+
+	// Frozen window: clicking exposed pane 2 does not fold or change activePane.
+	w.frozen = true
+	reopen()
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r2.X + 2, Y: belowY}})
+	if !s.dropdownOpen() || w.activePane != p1ID || !w.frozen {
+		t.Fatalf("click on frozen window mutated state: open=%v active=%d frozen=%v", s.dropdownOpen(), w.activePane, w.frozen)
+	}
+}
+
 func TestDropdownPersistsAcrossWindowsAndIgnoresShutdown(t *testing.T) {
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("/bin/sh unavailable")
@@ -613,6 +869,56 @@ func TestDropdownPersistsAcrossWindowsAndIgnoresShutdown(t *testing.T) {
 	_ = tc.codec.Send(protocol.ActionSelectWindow{Index: 1})
 	tc.waitForFrame(func(f protocol.Frame) bool {
 		return !strings.Contains(frameText(f), "Drop-down") && len(f.Tabs) == 2 && f.Tabs[1].Active
+	})
+
+	// Split window 1 into 2 panes, reopen drop-down, then press Ctrl-a o to fold and switch panes,
+	// and reopen again to fold and focus the other pane via mouse click (ActionFocus).
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '|'}})
+	splitFrame := tc.waitForFrame(func(f protocol.Frame) bool {
+		return len(f.Panes) == 2
+	})
+	var leftPane, rightPane protocol.PaneRect
+	if splitFrame.Panes[0].X < splitFrame.Panes[1].X {
+		leftPane, rightPane = splitFrame.Panes[0], splitFrame.Panes[1]
+	} else {
+		leftPane, rightPane = splitFrame.Panes[1], splitFrame.Panes[0]
+	}
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return strings.Contains(frameText(f), "Drop-down")
+	})
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, 'o'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		if strings.Contains(frameText(f), "Drop-down") || len(f.Panes) != 2 {
+			return false
+		}
+		for _, p := range f.Panes {
+			if p.ID == leftPane.ID && p.Active {
+				return true
+			}
+		}
+		return false
+	})
+	_ = tc.codec.Send(protocol.Input{Data: []byte{0x01, '`'}})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return strings.Contains(frameText(f), "Drop-down")
+	})
+	_ = tc.codec.Send(protocol.ActionFocus{X: rightPane.X + 2, Y: 15})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		if strings.Contains(frameText(f), "Drop-down") || len(f.Panes) != 2 {
+			return false
+		}
+		for _, p := range f.Panes {
+			if p.ID == rightPane.ID && p.Active {
+				return true
+			}
+		}
+		return false
+	})
+	// Exit the extra split pane on window 1 before the shutdown check below.
+	_ = tc.codec.Send(protocol.Input{Data: []byte("exit\n")})
+	tc.waitForFrame(func(f protocol.Frame) bool {
+		return len(f.Panes) == 1
 	})
 
 	// Reopen drop-down, start a foreground process inside it, hide it, and exit both regular windows.

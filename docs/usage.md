@@ -74,15 +74,16 @@ The drop-down shell is shared across all windows in the session: hiding it and
 switching windows keeps its running command, working directory, output, and
 scrollback intact. Visibility is session-wide across attached clients.
 
-While the drop-down panel is open, it owns keyboard and mouse focus so clicks,
-drags, splits, and layout-editing commands cannot disturb the panes underneath.
+While the drop-down panel is open, it owns keyboard and mouse focus so drags,
+splits, and layout-editing commands cannot disturb the panes underneath.
 Switching windows — via keyboard (`Ctrl-a` `n`, `p`, `l`, or `0`–`9`) or by
-clicking a window tab in the status bar — remains available and automatically
-hides the drop-down panel (keeping its shell running in the background).
-Panel-scoped commands (`Ctrl-a` `` ` ``, `Ctrl-a` `Ctrl+a`, `Ctrl-a` `[`,
-`Ctrl-a` `]`, `Ctrl-a` `=`, mouse text selection, and wheel scrolling inside
-the panel) and session basics (`Ctrl-a` `s`, `Ctrl-a` `?`, `Ctrl-a` `d`,
-`Ctrl-a` `&`, `Ctrl-a` `R`) remain available.
+clicking a window tab in the status bar — and switching panes — via `Ctrl-a` `o`
+or by clicking an exposed pane outside the drop-down panel — remain available
+and automatically hide the drop-down panel (keeping its shell running in the
+background). Panel-scoped commands (`Ctrl-a` `` ` ``, `Ctrl-a` `Ctrl+a`,
+`Ctrl-a` `[`, `Ctrl-a` `]`, `Ctrl-a` `=`, mouse text selection, and wheel
+scrolling inside the panel) and session basics (`Ctrl-a` `s`, `Ctrl-a` `?`,
+`Ctrl-a` `d`, `Ctrl-a` `&`, `Ctrl-a` `R`) remain available.
 
 Exiting the shell inside the drop-down panel simply closes and hides the panel;
 the next toggle spawns a fresh shell. When leaving qmm (by exiting the last

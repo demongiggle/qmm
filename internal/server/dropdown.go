@@ -144,28 +144,54 @@ func (c *clientConn) cancelDropdownBackgroundInteractions() {
 }
 
 // dropdownAllowedBinding reports which prefix chords remain active while the
-// drop-down panel has focus. Window-switching bindings pass through (and hide
-// the panel on switch); split, creation, and layout-editing commands remain
-// blocked until the panel is hidden.
+// drop-down panel has focus. Window- and pane-switching bindings pass through
+// (and fold the panel on switch); split, creation, and layout-editing commands
+// remain blocked until the panel is hidden.
 func dropdownAllowedBinding(seq string) bool {
 	switch seq {
-	case "`", "\x01", "[", "]", "=", "s", "?", "d", "&", "R", "n", "p", "l":
+	case "`", "\x01", "[", "]", "=", "s", "?", "d", "&", "R", "n", "p", "l", "o":
 		return true
 	}
 	return len(seq) == 1 && seq[0] >= '0' && seq[0] <= '9'
 }
 
+// dropdownFocusTarget reports the underlying pane ID at screen cell (x, y)
+// when the drop-down panel is open and (x, y) lies outside the panel's outer
+// border on an editable (non-frozen) window.
+func (s *Server) dropdownFocusTarget(x, y int) (int, bool) {
+	if !s.dropdownOpen() {
+		return 0, false
+	}
+	w := s.activeWindow()
+	if w == nil || w.frozen {
+		return 0, false
+	}
+	outer, _ := s.dropdownRects()
+	if outer.Contains(x, y) {
+		return 0, false
+	}
+	for id, r := range s.windowPaneRects() {
+		if r.Contains(x, y) {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
 // dropdownConsumesAction blocks pointer and multiplexer actions that would act
 // on underlying panes or edit layouts while the drop-down panel is open. Wheel
-// scrolling, mouse text selection inside the panel, and window switching pass
-// through.
+// scrolling, mouse text selection inside the panel, window switching, pane
+// cycling, and clicking an exposed underlying pane pass through.
 func (s *Server) dropdownConsumesAction(c *clientConn, action any) bool {
 	if !s.dropdownOpen() {
 		return false
 	}
 	switch msg := action.(type) {
-	case protocol.ActionWheel, protocol.ActionSelectWindow, protocol.ActionNextWindow, protocol.ActionPrevWindow:
+	case protocol.ActionWheel, protocol.ActionSelectWindow, protocol.ActionNextWindow, protocol.ActionPrevWindow, protocol.ActionCyclePane:
 		return false
+	case protocol.ActionFocus:
+		_, ok := s.dropdownFocusTarget(msg.X, msg.Y)
+		return !ok
 	case protocol.ActionSelectStart:
 		_, inner := s.dropdownRects()
 		return !inner.Contains(msg.X, msg.Y)

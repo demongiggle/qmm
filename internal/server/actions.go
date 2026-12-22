@@ -137,7 +137,20 @@ func (s *Server) activeWindow() *window { return s.sess.activeWindow() }
 
 func (s *Server) focusAt(x, y int) {
 	w := s.activeWindow()
-	if w == nil || w.zoomed {
+	if w == nil || w.frozen {
+		return
+	}
+	if s.dropdownOpen() {
+		id, ok := s.dropdownFocusTarget(x, y)
+		if !ok {
+			return
+		}
+		s.hideDropdown()
+		w.activePane = id
+		s.broadcast()
+		return
+	}
+	if w.zoomed {
 		return
 	}
 	for id, r := range s.paneRects() {
@@ -276,9 +289,10 @@ func (s *Server) expirePaneKills(now time.Time) {
 
 func (s *Server) cyclePane() {
 	w := s.activeWindow()
-	if w == nil {
+	if w == nil || w.frozen {
 		return
 	}
+	s.hideDropdown()
 	next := w.tree.Next(w.activePane)
 	if next == w.activePane {
 		s.broadcast()

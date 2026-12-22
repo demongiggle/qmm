@@ -390,6 +390,9 @@ func (s *Server) copyModeConsumesAction(c *clientConn, action any) bool {
 			return false
 		case protocol.ActionSelectStart:
 			return !c.copyMode.covers(msg.X, msg.Y)
+		case protocol.ActionFocus:
+			_, ok := s.dropdownFocusTarget(msg.X, msg.Y)
+			return !ok
 		default:
 			return true
 		}
