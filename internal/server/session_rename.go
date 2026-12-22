@@ -142,7 +142,7 @@ func (s *Server) renameSession(req protocol.RenameRequest) error {
 	if err != nil {
 		return fmt.Errorf("stage session PID: %w", err)
 	}
-	if err := unix.Renameat2(unix.AT_FDCWD, s.sock, unix.AT_FDCWD, dest, unix.RENAME_NOREPLACE); err != nil {
+	if err := renameNoReplace(s.sock, dest); err != nil {
 		_ = os.Remove(pid)
 		return fmt.Errorf("move session socket: %w", err)
 	}
