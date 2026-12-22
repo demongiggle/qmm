@@ -599,7 +599,7 @@ func TestFrozenWindowAllowsSettingsAndLayoutsMenus(t *testing.T) {
 
 	// Paste history remains blocked in a frozen window and closes if a peer freezes.
 	s.pasteHistory = []string{"hello"}
-	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\x01=" )}})
+	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\x01=")}})
 	if c.menu == menuPasteHistory {
 		t.Fatal("Ctrl-a = opened paste history in a frozen window")
 	}
