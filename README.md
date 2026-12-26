@@ -16,6 +16,11 @@
   <a href="https://go.dev"><img src="https://img.shields.io/github/go-mod/go-version/demongiggle/qmm" alt="go version" /></a>
 </p>
 
+<p align="center">
+  <a href="https://ko-fi.com/X0I82CKO6K"><img src="https://img.shields.io/badge/Ko--fi-Non--Taiwan-3977B8?style=flat&amp;logo=kofi&amp;logoColor=white" alt="Ko-fi" /></a>
+  <a href="https://portaly.cc/wowgigo/support"><img src="https://img.shields.io/badge/%E2%99%A5%20Portaly-Taiwan-14B8A6?style=flat" alt="Portaly" /></a>
+</p>
+
 **qmm** is a tmux-like terminal multiplexer for Linux, written in Go.
 One terminal becomes panes + windows, mouse or keyboard, detach and reattach
 with everything intact. One binary, auto-managed config, help on demand.
@@ -108,5 +113,3 @@ Details moved out of this front page:
 Early and intentionally small: Linux-focused, reflowable line scrollback (no alt-screen history), small TOML config, no plugins.
 
 One binary you can understand at a glance.
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/X0I82CKO6K)
