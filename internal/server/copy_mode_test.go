@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/demongiggle/qmm/internal/layout"
@@ -459,29 +460,125 @@ func TestCopyModeMouseMapsWithinPane(t *testing.T) {
 	}
 }
 
-func TestCopyModeClickOutsideReturnsToLayout(t *testing.T) {
-	s, c, _ := newCopyModeFixture(80, 24, []copyLine{lineOf("hello copy mode")})
+func TestCopyModePaneFocusPreservesSelection(t *testing.T) {
+	s, c, st := newCopyModeFixture(80, 24, linesOf(60, "line %02d"))
+	sendBehaviorInput(s, c, "g", "g", "v", "l")
+	top, cursor, selected := st.top, st.cursor, st.selectedText()
+	check := func(paneID int) {
+		t.Helper()
+		if got := s.activeWindow().activePane; got != paneID {
+			t.Fatalf("active pane = %d, want %d", got, paneID)
+		}
+		if c.copyMode != st || !st.open || st.paneID != 1 || st.top != top || st.cursor != cursor || st.selectedText() != selected {
+			t.Fatal("focus change disturbed copy mode on pane 1")
+		}
+	}
+	sendBehaviorInput(s, c, "\x01o")
+	check(2)
+	s.handleClientMessage(clientMsg{c, protocol.ActionCyclePane{}})
+	check(1)
+	sendBehaviorInput(s, c, "\x01q", "1")
+	check(2)
+	sendBehaviorInput(s, c, "\x01q0")
+	check(1)
+	sendBehaviorInput(s, c, "\x01q")
+	c.displayPanesDeadline = time.Now().Add(-time.Second)
+	sendBehaviorInput(s, c, "l")
+	if st.cursor.col != cursor.col+1 || c.displayPanesOpen {
+		t.Fatal("first key after the pane picker expired did not reach copy mode")
+	}
+	sendBehaviorInput(s, c, "h")
+	check(1)
 	rects := s.paneRects()
 	other := rects[2]
 
-	// Pressing another pane closes copy mode and focuses that pane.
+	// A click only changes focus. Starting a new drag replaces the selection.
 	x, y := other.X+2, other.Y+1
 	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: x, Y: y}}) {
 		t.Fatal("unexpected shutdown request")
 	}
-	if c.copyMode != nil {
-		t.Fatal("pressing another pane should leave copy mode")
-	}
-	if got := s.sess.activeWindow().activePane; got != 2 {
-		t.Fatalf("active pane = %d, want 2", got)
-	}
+	check(2)
 
 	// The drag that follows becomes an ordinary mouse selection.
 	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: x, Y: y}}) {
 		t.Fatal("unexpected shutdown request")
 	}
-	if c.selection == nil || c.selection.paneID != 2 {
+	if c.copyMode != nil || c.selection == nil || c.selection.paneID != 2 {
 		t.Fatalf("selection = %+v, want one on pane 2", c.selection)
+	}
+}
+
+func TestCopyModeSurvivesCyclingZoomedPanes(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	s.toggleZoom()
+	sendBehaviorInput(s, c, "\x01[", "v", "l")
+	st := c.copyMode
+	cursor, rect := st.cursor, st.rect
+	sendBehaviorInput(s, c, "\x01o")
+	if c.copyMode != st || s.activeWindow().activePane != 2 || st.covers(rect.X, rect.Y) {
+		t.Fatal("cycling zoom should hide the snapshot without closing it")
+	}
+	sendBehaviorInput(s, c, "\x01o")
+	if c.copyMode != st || st.rect != rect || st.cursor != cursor || st.selKind != selectionChar {
+		t.Fatal("cycling back did not restore the zoomed selection")
+	}
+}
+
+func TestCopyModeWindowNavigation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input []any
+		want  int
+	}{
+		{"next", []any{prefixKeyEvent, protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'n'}}, 1},
+		{"previous", []any{protocol.Input{Data: []byte("\x01p")}}, 10},
+		{"last", []any{protocol.Input{Data: []byte("\x01")}, protocol.Input{Data: []byte("l")}}, 10},
+		{"number", []any{protocol.Input{Data: []byte("\x0110")}}, 10},
+		{"next action", []any{protocol.ActionNextWindow{}}, 1},
+		{"previous action", []any{protocol.ActionPrevWindow{}}, 10},
+		{"tab", []any{protocol.ActionSelectWindow{Index: 1}}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, c := newHelpServer(80, 24)
+			addTestWindow(t, s, 1)
+			addTestWindow(t, s, 10)
+			s.selectWindow(10)
+			s.selectWindow(0)
+			sendBehaviorInput(s, c, "\x01[", "v")
+			st := c.copyMode
+			f := behaviorFrame(t, c)
+			if len(f.Tabs) != 3 || cellAt(f, f.Tabs[1].Start+1, f.Rows-1).Ch != '1' {
+				t.Fatalf("missing copy-mode tab for window 1: %+v", f.Tabs)
+			}
+			for _, msg := range tc.input {
+				s.handleClientMessage(clientMsg{c, msg})
+			}
+			if s.activeWindow().number != tc.want || c.copyMode != nil || st.open || c.windowGotoOpen {
+				t.Fatalf("want live window %d, got window %d (copy=%v, jump=%v)", tc.want, s.activeWindow().number, st.open, c.windowGotoOpen)
+			}
+			if _, copied := queuedClipboard(c); copied || len(s.pasteHistory) != 0 {
+				t.Fatal("window switch copied the selection")
+			}
+			sendBehaviorInput(s, c, "\x01l")
+			if s.activeWindow().number != 0 || c.copyMode != nil {
+				t.Fatal("returning did not show the original live window")
+			}
+		})
+	}
+}
+
+func TestCopyModeKeepsSnapshotUntilWindowJumpCommits(t *testing.T) {
+	s, c, st := newCopyModeFixture(80, 24, linesOf(40, "line %02d"))
+	addTestWindow(t, s, 1)
+	addTestWindow(t, s, 10)
+	sendBehaviorInput(s, c, "/", "line", "\x010", "\x019", "\x011", "\x1b", "\x01x")
+	s.handleClientMessage(clientMsg{c, protocol.ActionSelectWindow{Index: 0}})
+	if c.copyMode != st || !st.searchActive || st.query != "line" || c.windowGotoOpen {
+		t.Fatal("a cancelled, invalid, or same-window jump disturbed the search")
+	}
+	sendBehaviorInput(s, c, "\x011", "0")
+	if s.activeWindow().number != 10 || c.copyMode != nil {
+		t.Fatal("two-digit jump during search did not exit copy mode")
 	}
 }
 
@@ -513,10 +610,10 @@ func TestPrefixBracketBindingsAndWheel(t *testing.T) {
 func TestCopyModeGuardSwallowsPaneActions(t *testing.T) {
 	s, c, _ := newCopyModeFixture(80, 24, []copyLine{lineOf("text")})
 	before := s.sess.activeWindow().displayNumber()
-	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionNextWindow{}}) {
+	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionToggleZoom{}}) {
 		t.Fatal("unexpected shutdown request")
 	}
-	if s.sess.activeWindow().displayNumber() != before {
+	if s.sess.activeWindow().displayNumber() != before || s.activeWindow().zoomed || c.copyMode == nil {
 		t.Fatal("pane action changed the session while copy mode was open")
 	}
 	if !s.handleClientMessage(clientMsg{cli: c, msg: protocol.Input{Data: []byte("q")}}) && c.copyMode != nil {

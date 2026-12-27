@@ -141,7 +141,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 		}
 		frame.CursorVisible = false
 		if c.copyMode != nil && c.copyMode.open {
-			c.drawCopyStatusBar(setCell, cols, rows, c.copyMode)
+			c.drawCopyStatusBar(&frame, setCell, s)
 		}
 		return render()
 	}
@@ -354,9 +354,9 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 
 	// The copy status line covers the session bar instead of stacking a second
 	// status line under the split layout, so the copy view keeps the pane's full
-	// height and the tabs/clock make way for the copy state.
-	if c.copyMode != nil && c.copyMode.open {
-		c.drawCopyStatusBar(setCell, cols, rows, c.copyMode)
+	// height. Compact window tabs share that row with the copy state.
+	if c.copyMode != nil && c.copyMode.open && !c.displayPanesOpen {
+		c.drawCopyStatusBar(&frame, setCell, s)
 	} else {
 		c.drawStatusBar(&frame, setCell, s, opts, cols, rows)
 	}

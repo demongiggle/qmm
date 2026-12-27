@@ -308,9 +308,18 @@ client that opened it — other clients keep using the pane as usual. Copy mode
 is modal for the keyboard: keys drive the view, and `Esc`, `q`, or `Ctrl-c`
 (with no selection) leave it. Copy the selection with the configured copy key
 (`Ctrl-Y` by default; see settings above), or with `y` or `Enter`;
-`Ctrl-c` copies while a `v`/`V`/`Ctrl-v` selection is active. A drag that leaves
-the pane still extends the selection, clamped to the pane's edges; clicking
-another pane or a divider leaves copy mode and performs that click.
+`Ctrl-c` copies while a `v`/`V`/`Ctrl-v` selection is active.
+
+Switch windows with `Ctrl-a` followed by `n`, `p`, `l`, or a window number,
+or click a numbered tab on the copy status line. Switching windows exits
+copy mode without copying. Returning shows the live pane. Cancelling a jump
+or choosing the current window keeps the selection.
+
+Within a window, `Ctrl-a o`, `Ctrl-a q` followed by a pane number, and a
+click on another pane change focus while keeping copy mode on the original
+pane. Its scroll position and selection stay intact. If you cycle zoomed
+panes, the snapshot reappears when you cycle back. A drag that starts in
+the copy view stays clamped to its edges.
 
 Dragging over text with the mouse selects it without entering copy mode; see
 [Mouse shortcuts](#mouse-shortcuts). The selection highlight stays visible
@@ -401,8 +410,8 @@ right-button input. Scrolling the wheel enters copy mode and moves through the
 active pane's scrollback (see above).
 The wheel also scrolls help, settings, sessions, saved layouts, and paste
 history while those menus are open. A wheel event dismisses the transient
-pane numbers. While copy mode is open, a press outside its pane leaves copy
-mode and then focuses, selects, drags, or switches windows as usual.
+pane numbers. During copy mode, clicking another pane preserves the copy
+view. Starting a selection in another pane or dragging a divider exits it.
 
 Left-drag across text in a pane to select it. The moment the pointer leaves the
 cell it started in, qmm draws a character-wise selection over a frozen
