@@ -96,7 +96,7 @@ func init() {
 		{
 			kind:   overlayPaneNumbers,
 			active: func(v *clientView) bool { return v.displayPanesOpen },
-			enter:   func(v *clientView) { v.displayPanesOpen = true },
+			enter:  func(v *clientView) { v.displayPanesOpen = true },
 			leave: func(v *clientView) {
 				v.displayPanesOpen = false
 				v.displayPanesInput = ""
