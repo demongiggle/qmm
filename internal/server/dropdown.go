@@ -129,7 +129,7 @@ func (c *clientConn) cancelDropdownBackgroundInteractions() {
 	c.windowDrag = nil
 	c.selection = nil
 	c.clearRepeat()
-	for _, kind := range []overlayKind{overlayCopy, overlayPaneNumbers, overlayMovePane, overlayWindowGoto} {
+	for _, kind := range []overlayKind{overlayPaneNumbers, overlayMovePane, overlayWindowGoto} {
 		if overlayFor(kind).active(&c.clientView) {
 			c.closeOverlay(kind)
 		}
@@ -196,7 +196,7 @@ func (s *Server) dropdownConsumesAction(c *clientConn, action any) bool {
 		_, inner := s.dropdownRects()
 		return !inner.Contains(msg.X, msg.Y)
 	case protocol.ActionSelectUpdate:
-		return c.selection == nil && (c.copyMode == nil || !c.copyMode.open)
+		return c.selection == nil && c.copyDragPaneID == 0 && s.focusedCopyMode(c) == nil
 	default:
 		return true
 	}
@@ -224,7 +224,10 @@ func (c *compositor) drawDropdown(frame *protocol.Frame, setCell func(x, y int, 
 	}
 
 	selected := c.selection != nil && c.selection.paneID == p.id && c.selection.rect == inner
-	if selected {
+	copySt := c.copyModeFor(p.id)
+	if copySt != nil {
+		c.drawCopyMode(setPaneCell, copySt, inner, true)
+	} else if selected {
 		c.drawSelection(setPaneCell, c.selection, inner)
 	} else {
 		blitPane(setPaneCell, p, inner, &c.chrome)
@@ -232,7 +235,7 @@ func (c *compositor) drawDropdown(frame *protocol.Frame, setCell func(x, y int, 
 	cur := p.vtCursor()
 	frame.CursorX = inner.X + clampInt(cur.x, 0, max(0, inner.W-1))
 	frame.CursorY = inner.Y + clampInt(cur.y, 0, max(0, inner.H-1))
-	frame.CursorVisible = cur.visible && !selected && !c.copyModeCovers(p.id)
+	frame.CursorVisible = cur.visible && !selected && copySt == nil
 
 	x0, y0 := outer.X, outer.Y
 	x1, y1 := outer.Right()-1, outer.Bottom()-1

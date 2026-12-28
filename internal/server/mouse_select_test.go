@@ -24,7 +24,7 @@ func writePaneText(t *testing.T, s *Server, paneID int, text string) {
 func startMouseSelection(t *testing.T, s *Server, c *clientConn, x, y int) *selectionState {
 	t.Helper()
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: x, Y: y}})
-	if c.copyMode != nil {
+	if c.hasCopyMode() {
 		t.Fatal("a mouse selection must not open copy mode")
 	}
 	if c.selection == nil {
@@ -115,7 +115,7 @@ func TestSelectUpdateWithoutStartIsIgnored(t *testing.T) {
 	if c.selection != nil {
 		t.Fatal("select update without start created a selection")
 	}
-	if c.copyMode != nil {
+	if c.hasCopyMode() {
 		t.Fatal("select update without start opened copy mode")
 	}
 }
@@ -180,7 +180,7 @@ func TestConfiguredCopyKeyCopiesAndClosesSelection(t *testing.T) {
 			if c.selection != nil {
 				t.Fatal("copy key did not clear the selection")
 			}
-			if c.copyMode != nil {
+			if c.hasCopyMode() {
 				t.Fatal("copy key opened copy mode")
 			}
 			clip, ok := queuedClipboard(c)
@@ -233,7 +233,7 @@ func TestOrdinaryKeysReturnToTheLivePane(t *testing.T) {
 			if _, ok := queuedClipboard(c); ok {
 				t.Fatal("a plain key copied the selection")
 			}
-			if c.copyMode != nil {
+			if c.hasCopyMode() {
 				t.Fatal("a plain key opened copy mode")
 			}
 		})
@@ -245,7 +245,7 @@ func TestCtrlCQuitsKeyboardCopyModeWithoutSelection(t *testing.T) {
 	// No v/V/Ctrl-v: selKind is selectionNone, so Ctrl-C must quit
 	// without copying (same as q/Esc).
 	s.handleCopyModeInput(c, []byte("\x03"))
-	if c.copyMode != nil {
+	if c.hasCopyMode() {
 		t.Fatal("Ctrl-C did not close empty copy mode")
 	}
 	if _, ok := queuedClipboard(c); ok {
@@ -258,7 +258,7 @@ func TestCtrlCCopiesKeyboardSelection(t *testing.T) {
 	st.gotoLine(0)
 	copyKeys(s, c, "v", "l")
 	s.handleCopyModeInput(c, []byte("\x03"))
-	if c.copyMode != nil {
+	if c.hasCopyMode() {
 		t.Fatal("Ctrl-C did not close copy mode after keyboard selection")
 	}
 	clip, ok := queuedClipboard(c)
@@ -297,7 +297,7 @@ func TestWheelExtendsMouseSelectionIntoScrollback(t *testing.T) {
 	if !sel.inSelection(sel.cursor.line, 0) || !sel.inSelection(25, 0) {
 		t.Fatalf("selection bounds do not cover the extended range: %+v..%+v", sel.anchor, sel.cursor)
 	}
-	if c.copyMode != nil {
+	if c.hasCopyMode() {
 		t.Fatal("wheel with a selection must not enter copy mode")
 	}
 }
@@ -479,11 +479,11 @@ func TestSelectActionsSwallowedWhileSettingsOpen(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	c.setMenu(menuSettings)
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: 1, Y: 1}})
-	if c.selection != nil || c.copyMode != nil {
+	if c.selection != nil || c.hasCopyMode() {
 		t.Fatal("selection start leaked through the settings modal")
 	}
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: 2, Y: 2}})
-	if c.selection != nil || c.copyMode != nil {
+	if c.selection != nil || c.hasCopyMode() {
 		t.Fatal("selection update leaked through the settings modal")
 	}
 }

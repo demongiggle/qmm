@@ -307,19 +307,22 @@ func TestMouseMoveCancelAndInterruption(t *testing.T) {
 	}
 }
 
-func TestMouseMoveDragLeavesCopyMode(t *testing.T) {
+func TestMouseMoveDragPreservesCopyMode(t *testing.T) {
 	s, c := newMovePaneTestServer(80, 24)
 	s.openCopyMode(c, 0)
-	if c.copyMode == nil {
+	if s.focusedCopyMode(c) == nil {
 		t.Fatal("expected copy mode to open")
 	}
 	s.handleClientMessage(clientMsg{c, protocol.ActionMovePanePreview{PaneID: 1, TargetWindow: protocol.MoveTargetNone}})
-	if c.copyMode != nil || c.paneMove == nil || c.paneMove.hasTarget {
-		t.Fatalf("initial mouse preview: copy mode = %+v, pane move = %+v", c.copyMode, c.paneMove)
+	if c.copyModeFor(1) == nil || c.paneMove == nil || c.paneMove.hasTarget {
+		t.Fatalf("initial mouse preview: copy mode = %+v, pane move = %+v", c.copyModeFor(1), c.paneMove)
 	}
 	s.handleClientMessage(clientMsg{c, protocol.ActionMovePaneCommit{PaneID: 1, TargetWindow: 1}})
 	if s.sess.activeWindow().displayNumber() != 1 || !s.sess.windowAt(1).tree.Has(1) {
 		t.Fatal("drop did not move the pane into window 1")
+	}
+	if s.focusedCopyMode(c) == nil || s.focusedCopyMode(c).paneID != 1 {
+		t.Fatalf("moved pane lost its copy mode: %+v", c.copyModes)
 	}
 }
 

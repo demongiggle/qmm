@@ -449,14 +449,14 @@ func TestFrozenWindowAllowsCopyModeAndSearch(t *testing.T) {
 
 	// Ctrl-a [ opens copy mode on the frozen window.
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("\x01[")}})
-	if c.copyMode == nil || !c.copyMode.open {
+	if s.focusedCopyMode(c) == nil {
 		t.Fatal("Ctrl-a [ did not open copy mode in a frozen window")
 	}
 	// Search forward and yank the matching line.
 	for _, seq := range []string{"g", "g", "/", "f", "i", "n", "d", "m", "e", "\r", "y"} {
 		s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte(seq)}})
 	}
-	if c.copyMode != nil && c.copyMode.open {
+	if s.focusedCopyMode(c) != nil {
 		t.Fatal("yank did not close copy mode in a frozen window")
 	}
 	clip, ok := queuedClipboard(c)
@@ -476,15 +476,15 @@ func TestFrozenWindowAllowsCopyModeAndSearch(t *testing.T) {
 	// Copy mode opened before a peer freezes the window stays open.
 	fireBinding(s, peer, "f") // thaw
 	fireBinding(s, c, "[")
-	if c.copyMode == nil || !c.copyMode.open {
+	if s.focusedCopyMode(c) == nil {
 		t.Fatal("copy mode did not open")
 	}
 	fireBinding(s, peer, "f") // peer freezes again
-	if !w.frozen || c.copyMode == nil || !c.copyMode.open {
+	if !w.frozen || s.focusedCopyMode(c) == nil {
 		t.Fatal("peer freeze closed an active copy mode")
 	}
 	s.handleClientMessage(clientMsg{c, protocol.Input{Data: []byte("q")}})
-	if c.copyMode != nil && c.copyMode.open {
+	if s.focusedCopyMode(c) != nil {
 		t.Fatal("q did not close copy mode")
 	}
 
@@ -543,11 +543,11 @@ func TestFrozenWindowAllowsMouseSelectionAndWheel(t *testing.T) {
 
 	// Wheel-up enters copy mode on the frozen pane; wheel-down at bottom exits.
 	s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: -1}})
-	if c.copyMode == nil || !c.copyMode.open {
+	if s.focusedCopyMode(c) == nil {
 		t.Fatal("wheel-up did not open copy mode on frozen window")
 	}
 	s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: 1}})
-	if c.copyMode != nil && c.copyMode.open {
+	if s.focusedCopyMode(c) != nil {
 		t.Fatal("wheel-down at bottom did not close copy mode on frozen window")
 	}
 

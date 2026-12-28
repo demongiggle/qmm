@@ -34,29 +34,6 @@ func init() {
 	// Highest precedence first. Input and composition choose from this list.
 	overlays = []overlayDefinition{
 		{
-			kind:   overlayCopy,
-			active: func(v *clientView) bool { return v.copyMode != nil && v.copyMode.open },
-			leave: func(v *clientView) {
-				if v.copyMode != nil {
-					v.copyMode.open = false
-					v.copyMode = nil
-					if v.windowGotoOpen {
-						v.closeOverlay(overlayWindowGoto)
-					}
-					if v.displayPanesOpen {
-						v.closeOverlay(overlayPaneNumbers)
-					}
-				}
-			},
-			key: (*Server).handleCopyModeInput,
-			pointer: func(s *Server, c *clientConn, msg any) bool {
-				// Recovery warnings keep blocking gestures beneath the copy view.
-				return c.configWarningOpen || s.copyModeConsumesAction(c, msg)
-			},
-			draw:    func(f overlayFrame) { f.view.drawCopyMode(f.canvas.setCell, f.view.copyMode) },
-			suspend: func(kind overlayKind) bool { return kind == menuSessions },
-		},
-		{
 			kind:   overlayWarning,
 			active: func(v *clientView) bool { return v.configWarningOpen },
 			enter:  func(v *clientView) { v.configWarningOpen = true },
@@ -117,9 +94,8 @@ func init() {
 			f.view.drawSettings(f.frame, f.canvas.set, f.frame.Cols, f.frame.Rows, f.session.opts())
 		}),
 		{
-			kind:    overlayPaneNumbers,
-			suspend: func(kind overlayKind) bool { return kind == overlayCopy },
-			active:  func(v *clientView) bool { return v.displayPanesOpen },
+			kind:   overlayPaneNumbers,
+			active: func(v *clientView) bool { return v.displayPanesOpen },
 			enter:   func(v *clientView) { v.displayPanesOpen = true },
 			leave: func(v *clientView) {
 				v.displayPanesOpen = false
@@ -151,8 +127,6 @@ func init() {
 			// Numeric jumps consume a byte stream in the normal key parser.
 			kind:   overlayWindowGoto,
 			active: func(v *clientView) bool { return v.windowGotoOpen },
-			// Keep the snapshot until the jump actually changes windows.
-			suspend: func(kind overlayKind) bool { return kind == overlayCopy },
 			enter: func(v *clientView) {
 				v.windowGotoOpen = true
 				v.windowGotoInput = ""
@@ -193,10 +167,6 @@ func overlayFor(kind overlayKind) *overlayDefinition {
 
 func (v *clientView) frontOverlay() *overlayDefinition {
 	for i := range overlays {
-		// The pane picker temporarily covers copy mode without discarding it.
-		if overlays[i].kind == overlayCopy && v.displayPanesOpen {
-			continue
-		}
 		if overlays[i].active(v) {
 			return &overlays[i]
 		}

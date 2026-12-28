@@ -218,7 +218,7 @@ func TestThemeAppliesToOverlaysAndCopyMode(t *testing.T) {
 	st := &copyModeState{open: true, paneID: 1, lines: []copyLine{lineOf("hello")}, rect: s.paneRects()[1]}
 	st.cursor.line = 0
 	st.top = 0
-	c.copyMode = st
+	c.setCopyMode(st)
 	s.broadcast()
 	cur := cellAt(*c.frame, st.rect.X, st.rect.Y)
 	if cur.BG != ch.copyCursorBG || cur.FG != ch.copyCursorFG {

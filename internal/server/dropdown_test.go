@@ -224,17 +224,17 @@ func TestDropdownModalFocusIsolation(t *testing.T) {
 	// Wheel-up enters copy mode scoped to the dropdown pane; clicks inside the dropdown panel
 	// (including its border) keep dropdown copy mode open.
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
-	if c.copyMode == nil || !c.copyMode.open || c.copyMode.paneID != s.sess.dropdown.pane.id {
-		t.Fatalf("wheel-up did not open copy mode on dropdown pane: %+v", c.copyMode)
+	if st := s.focusedCopyMode(c); st == nil || st.paneID != s.sess.dropdown.pane.id {
+		t.Fatalf("wheel-up did not open copy mode on dropdown pane: %+v", st)
 	}
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: inner.X, Y: inner.Y}})
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: outer.X, Y: outer.Bottom() - 1}})
-	if c.copyMode == nil || !c.copyMode.open || !s.dropdownOpen() {
+	if s.focusedCopyMode(c) == nil || !s.dropdownOpen() {
 		t.Fatal("click inside dropdown panel should not dismiss dropdown copy mode")
 	}
 	// Leave copy mode, then verify allowed menus (help, settings) open and close cleanly.
 	s.handleInput(c, []byte("q"))
-	if c.copyMode != nil && c.copyMode.open {
+	if s.focusedCopyMode(c) != nil {
 		t.Fatal("q did not close copy mode")
 	}
 	fireBinding(s, c, "?")
@@ -354,11 +354,12 @@ func TestDropdownWindowSwitchHidesPanel(t *testing.T) {
 	}
 
 	// Mouse tab click (ActionSelectWindow) switches window, hides dropdown, and
-	// clears dropdown mouse selection / peer dropdown copy mode.
+	// clears dropdown mouse selection while preserving peer dropdown copy mode
+	// for when the dropdown reopens.
 	_, inner := s.dropdownRects()
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
 	s.handleClientMessage(clientMsg{cli: peer, msg: protocol.ActionWheel{Delta: -1}})
-	if c.selection == nil || peer.copyMode == nil || !peer.copyMode.open {
+	if c.selection == nil || s.focusedCopyMode(peer) == nil {
 		t.Fatalf("expected active selection and peer copy mode before switch")
 	}
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectWindow{Index: 1}})
@@ -368,8 +369,8 @@ func TestDropdownWindowSwitchHidesPanel(t *testing.T) {
 	if c.selection != nil {
 		t.Fatal("dropdown selection was not cleared on window switch")
 	}
-	if peer.copyMode != nil && peer.copyMode.open {
-		t.Fatal("peer dropdown copy mode was not closed on window switch")
+	if peer.copyModeFor(dropPane.id) == nil || s.focusedCopyMode(peer) != nil {
+		t.Fatal("peer dropdown copy mode should stay suspended while dropdown is folded")
 	}
 
 	// Mouse tab click on already-active window also hides dropdown; invalid index does not.
@@ -501,7 +502,7 @@ func TestDropdownOverFrozenWindow(t *testing.T) {
 		t.Fatalf("dropdown over frozen window received %q, want %q", got, "ok!")
 	}
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
-	if c.copyMode == nil || !c.copyMode.open {
+	if s.focusedCopyMode(c) == nil {
 		t.Fatal("wheel-up did not open copy mode on dropdown over frozen window")
 	}
 	// Underlying window remains frozen.
@@ -619,12 +620,12 @@ func TestDropdownPaneSwitchHidesPanel(t *testing.T) {
 	w.activePane = p1ID
 
 	// Structured KeyEvent Ctrl-a o folds dropdown, switches to pane 2, hides dropdown on peer,
-	// clears dropdown selection / peer copy mode, and routes typing to pane 2.
+	// clears dropdown selection, keeps peer dropdown copy mode suspended, and routes typing to pane 2.
 	reopen()
 	_, inner := s.dropdownRects()
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
 	s.handleClientMessage(clientMsg{cli: peer, msg: protocol.ActionWheel{Delta: -1}})
-	if c.selection == nil || peer.copyMode == nil || !peer.copyMode.open {
+	if c.selection == nil || s.focusedCopyMode(peer) == nil {
 		t.Fatal("expected dropdown selection and peer copy mode before pane switch")
 	}
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.KeyEvent{Key: protocol.KeyRune, Rune: 'a', Mods: protocol.ModCtrl}})
@@ -638,8 +639,11 @@ func TestDropdownPaneSwitchHidesPanel(t *testing.T) {
 	if s.sess.dropdown.pane != dropPane {
 		t.Fatal("Ctrl-a o must keep dropdown shell alive")
 	}
-	if c.selection != nil || (peer.copyMode != nil && peer.copyMode.open) {
-		t.Fatalf("dropdown selection/copy mode survived Ctrl-a o: sel=%v copy=%v", c.selection, peer.copyMode)
+	if c.selection != nil {
+		t.Fatalf("dropdown selection survived Ctrl-a o: sel=%v", c.selection)
+	}
+	if peer.copyModeFor(dropPane.id) == nil || s.focusedCopyMode(peer) != nil {
+		t.Fatalf("peer dropdown copy mode should stay suspended after Ctrl-a o: %+v", peer.copyModes)
 	}
 	if strings.Contains(frameText(*c.frame), "Drop-down") || strings.Contains(frameText(*peer.frame), "Drop-down") {
 		t.Fatal("dropdown still rendered on client or peer after Ctrl-a o")
@@ -745,8 +749,11 @@ func TestDropdownMouseClickPaneFoldsAndFocuses(t *testing.T) {
 	if s.dropdownOpen() || w.activePane != p2ID || s.sess.dropdown.pane != dropPane {
 		t.Fatalf("click pane 2: open=%v active=%d dropPane=%v", s.dropdownOpen(), w.activePane, s.sess.dropdown.pane)
 	}
-	if c.selection != nil || (peer.copyMode != nil && peer.copyMode.open) {
-		t.Fatalf("dropdown selection/copy mode survived click on pane 2: sel=%v copy=%v", c.selection, peer.copyMode)
+	if c.selection != nil {
+		t.Fatalf("dropdown selection survived click on pane 2: sel=%v", c.selection)
+	}
+	if peer.copyModeFor(dropPane.id) == nil || s.focusedCopyMode(peer) != nil {
+		t.Fatalf("peer dropdown copy mode should stay suspended after click on pane 2: %+v", peer.copyModes)
 	}
 	if strings.Contains(frameText(*c.frame), "Drop-down") || strings.Contains(frameText(*peer.frame), "Drop-down") {
 		t.Fatal("dropdown still rendered after mouse click on pane 2")
@@ -767,20 +774,30 @@ func TestDropdownMouseClickPaneFoldsAndFocuses(t *testing.T) {
 		t.Fatalf("pane 2 got %q after re-click, want %q", got, "click-p2!")
 	}
 
-	// Clicking exposed pane 1 while local client is in dropdown copy mode closes copy mode,
-	// folds dropdown, and focuses pane 1.
+	// Clicking exposed pane 1 while local client is in dropdown copy mode folds
+	// dropdown, focuses pane 1 live, and keeps dropdown copy mode suspended until
+	// the dropdown is reopened.
 	reopen()
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
-	if c.copyMode == nil || !c.copyMode.open {
+	if s.focusedCopyMode(c) == nil {
 		t.Fatal("expected dropdown copy mode to be open")
 	}
 	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r1.X + 2, Y: belowY}})
-	if s.dropdownOpen() || w.activePane != p1ID || (c.copyMode != nil && c.copyMode.open) {
-		t.Fatalf("click pane 1 from dropdown copy mode: open=%v active=%d copy=%v", s.dropdownOpen(), w.activePane, c.copyMode)
+	if s.dropdownOpen() || w.activePane != p1ID || s.focusedCopyMode(c) != nil || c.copyModeFor(dropPane.id) == nil {
+		t.Fatalf("click pane 1 from dropdown copy mode: open=%v active=%d focusedCopy=%v dropCopy=%v",
+			s.dropdownOpen(), w.activePane, s.focusedCopyMode(c), c.copyModeFor(dropPane.id))
 	}
 	s.handleInput(c, []byte("from-copy"))
 	if got := readFileString(t, p1Ptmx); got != "from-copy" {
 		t.Fatalf("pane 1 got %q after click from copy mode, want %q", got, "from-copy")
+	}
+	reopen()
+	if s.focusedCopyMode(c) == nil || s.focusedCopyMode(c).paneID != dropPane.id {
+		t.Fatal("reopening dropdown did not resume its copy mode")
+	}
+	s.handleInput(c, []byte("q"))
+	if c.copyModeFor(dropPane.id) != nil {
+		t.Fatal("q while focused on dropdown did not close dropdown copy mode")
 	}
 
 	// Zoomed window: clicking inside the exposed zoomed pane folds dropdown and keeps zoom;

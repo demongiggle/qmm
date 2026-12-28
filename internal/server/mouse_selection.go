@@ -80,20 +80,30 @@ func selectionKeepsAlive(msg interface{}) bool {
 }
 
 // handleSelectStart anchors a mouse drag selection. A live pane is snapshotted
-// into a non-modal selection view; while keyboard copy mode is open the drag
-// re-anchors copy mode's own selection instead.
+// into a non-modal selection view; dragging inside a pane that is already in
+// copy mode re-anchors that pane's copy-mode selection instead.
 func (s *Server) handleSelectStart(c *clientConn, x, y int) {
-	if st := c.copyMode; st != nil && st.open {
+	var st *copyModeState
+	if cur := s.focusedCopyMode(c); cur != nil && cur.covers(x, y) {
+		st = cur
+	} else if p, _, ok := s.paneAtPoint(x, y); ok {
+		if paneCopy := c.copyModeFor(p.id); paneCopy != nil && paneCopy.covers(x, y) {
+			st = paneCopy
+		}
+	}
+	if st != nil {
 		p := st.scrToBuffer(x, y)
 		st.selKind = selectionChar
 		st.searchActive = false
 		st.mouseDrag = true
 		st.anchor, st.cursor = p, p
 		st.clearCount()
+		c.copyDragPaneID = st.paneID
 		c.forceFull = true
 		s.broadcast()
 		return
 	}
+	c.copyDragPaneID = 0
 	s.startSelection(c, x, y)
 }
 
@@ -152,11 +162,15 @@ func (s *Server) paneAtPoint(x, y int) (*pane, layout.Rect, bool) {
 }
 
 func (s *Server) handleSelectUpdate(c *clientConn, x, y int) {
-	if st := c.copyMode; st != nil && st.open {
-		if !st.mouseDrag {
-			return
-		}
-		st.cursor = st.scrToBuffer(x, y)
+	var copySt *copyModeState
+	if c.copyDragPaneID != 0 {
+		copySt = c.copyModeFor(c.copyDragPaneID)
+	}
+	if copySt == nil {
+		copySt = s.focusedCopyMode(c)
+	}
+	if copySt != nil && copySt.mouseDrag {
+		copySt.cursor = copySt.scrToBuffer(x, y)
 		c.forceFull = true
 		s.broadcast()
 		return

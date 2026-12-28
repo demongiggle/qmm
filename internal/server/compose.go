@@ -140,8 +140,8 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			setCell(start+i, rows/2, r, c.chrome.tooSmall, c.chrome.background, protocol.StyleBold)
 		}
 		frame.CursorVisible = false
-		if c.copyMode != nil && c.copyMode.open {
-			c.drawCopyStatusBar(&frame, setCell, s)
+		if st := c.focusedCopyModeIn(s); st != nil {
+			c.drawCopyStatusBar(&frame, setCell, s, st)
 		}
 		return render()
 	}
@@ -169,7 +169,11 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			if p == nil {
 				continue
 			}
-			blitPane(setPaneCell, p, r, &c.chrome)
+			if copySt := c.copyModeFor(id); copySt != nil {
+				c.drawCopyMode(setPaneCell, copySt, r, false)
+			} else {
+				blitPane(setPaneCell, p, r, &c.chrome)
+			}
 			if id == previewPaneID {
 				activeRect, haveActive = r, true
 			}
@@ -232,11 +236,15 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 			if p == nil {
 				continue
 			}
-			// A mouse selection shows a frozen snapshot of its pane, so the
-			// highlight cannot drift while output keeps arriving. Everything
-			// else on screen stays live.
+			// A copy-mode view or mouse selection shows a frozen snapshot of its
+			// pane, so the highlight cannot drift while output keeps arriving.
+			// Everything else on screen stays live.
+			copySt := c.copyModeFor(id)
 			selected := c.selection != nil && c.selection.paneID == id && c.selection.rect == r
-			if selected {
+			isFocused := id == w.activePane && geometry.zoom == nil && !s.dropdown.open
+			if copySt != nil {
+				c.drawCopyMode(setPaneCell, copySt, r, isFocused)
+			} else if selected {
 				c.drawSelection(setPaneCell, c.selection, r)
 			} else {
 				blitPane(setPaneCell, p, r, &c.chrome)
@@ -249,7 +257,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 				frame.CursorX, frame.CursorY = r.X+clampInt(cur.x, 0, r.W-1), r.Y+cur.y
 				// A frozen snapshot has no live caret, and a copy view
 				// replaces the pane's cells with scrollback.
-				frame.CursorVisible = cur.visible && !selected && !c.copyModeCovers(id)
+				frame.CursorVisible = cur.visible && !selected && copySt == nil
 				if geometry.tree != w.tree && (cur.x >= r.W || cur.y >= r.H) {
 					frame.CursorVisible = false
 				}
@@ -318,8 +326,11 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 				}
 				p := s.panes[w.activePane]
 				if p != nil {
+					copySt := c.copyModeFor(p.id)
 					selected := c.selection != nil && c.selection.paneID == p.id && c.selection.rect == inner
-					if selected {
+					if copySt != nil {
+						c.drawCopyMode(setPaneCell, copySt, inner, !s.dropdown.open)
+					} else if selected {
 						c.drawSelection(setPaneCell, c.selection, inner)
 					} else {
 						blitPane(setPaneCell, p, inner, &c.chrome)
@@ -328,7 +339,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 					frame.CursorX, frame.CursorY = inner.X+clampInt(cur.x, 0, inner.W-1), inner.Y+cur.y
 					// A frozen snapshot has no live caret, and a copy view
 					// replaces the pane's cells with scrollback.
-					frame.CursorVisible = cur.visible && !selected && !c.copyModeCovers(w.activePane)
+					frame.CursorVisible = cur.visible && !selected && copySt == nil
 				} else {
 					frame.CursorVisible = false
 				}
@@ -355,8 +366,8 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 	// The copy status line covers the session bar instead of stacking a second
 	// status line under the split layout, so the copy view keeps the pane's full
 	// height. Compact window tabs share that row with the copy state.
-	if c.copyMode != nil && c.copyMode.open && !c.displayPanesOpen {
-		c.drawCopyStatusBar(&frame, setCell, s)
+	if st := c.focusedCopyModeIn(s); st != nil && !c.displayPanesOpen && c.paneMove == nil {
+		c.drawCopyStatusBar(&frame, setCell, s, st)
 	} else {
 		c.drawStatusBar(&frame, setCell, s, opts, cols, rows)
 	}

@@ -39,7 +39,7 @@ func newCopyModeFixture(cols, rows int, lines []copyLine) (*Server, *clientConn,
 	st.cursor.line = len(lines) - 1
 	st.top = st.maxTop()
 	st.clampCursor()
-	c.copyMode = st
+	c.setCopyMode(st)
 	return s, c, st
 }
 
@@ -119,7 +119,7 @@ func TestCopyModePageScrollAndExit(t *testing.T) {
 		t.Fatalf("Ctrl-u top = %d, want 0", st.top)
 	}
 	copyKeys(s, c, "q")
-	if c.copyMode != nil {
+	if c.hasCopyMode() {
 		t.Fatal("q did not close copy mode")
 	}
 }
@@ -191,7 +191,7 @@ func TestCopyModeCharwiseSelectionCopiesAndPastes(t *testing.T) {
 	if len(s.pasteHistory) != 1 || s.pasteHistory[0] != clip.Text {
 		t.Fatalf("paste history = %q, want one entry %q", s.pasteHistory, clip.Text)
 	}
-	if c.copyMode != nil {
+	if c.hasCopyMode() {
 		t.Fatal("copy should close copy mode")
 	}
 
@@ -303,10 +303,9 @@ func TestCopyModeStaysInsideItsPane(t *testing.T) {
 	_, _ = s.sess.panes[1].vt.Write([]byte("PANE-ONE"))
 	_, _ = s.sess.panes[2].vt.Write([]byte("PANE-TWO"))
 	s.openCopyMode(c, 0)
-	if c.copyMode == nil || !c.copyMode.open {
+	if st := s.focusedCopyMode(c); st == nil {
 		t.Fatal("prefix+[ did not open copy mode")
-	}
-	if got, want := c.copyMode.rect, rects[1]; got != want {
+	} else if got, want := st.rect, rects[1]; got != want {
 		t.Fatalf("copy rect = %+v, want the active pane %+v", got, want)
 	}
 	// Show the top of the snapshot, where the pane's text sits.
@@ -364,8 +363,8 @@ func TestCopyModeStartsAtPaneCursor(t *testing.T) {
 	p := s.sess.activePane()
 	_, _ = p.vt.Write([]byte("first\r\nsecond\r\nthird"))
 	s.openCopyMode(c, 0)
-	st := c.copyMode
-	if st == nil || !st.open {
+	st := s.focusedCopyMode(c)
+	if st == nil {
 		t.Fatal("prefix+[ did not open copy mode")
 	}
 	// The view opens on the pane's cursor, not on the last buffer line.
@@ -388,7 +387,7 @@ func TestCopyModeStartsAtPaneCursor(t *testing.T) {
 	_, _ = p.vt.Write([]byte("\x1b[3;6H"))
 	s.closeCopyMode(c)
 	s.openCopyMode(c, 0)
-	st = c.copyMode
+	st = s.focusedCopyMode(c)
 	history := len(p.sb.History())
 	if history == 0 {
 		t.Fatal("fixture scrollback is empty")
@@ -419,14 +418,19 @@ func TestCopyModeFollowsPaneRect(t *testing.T) {
 		t.Fatalf("top = %d is past maxTop %d after resize", st.top, st.maxTop())
 	}
 
-	// Zooming the window shows only the active pane; a copy view on a pane
-	// that left the layout closes rather than drawing over the wrong cells.
+	// Zooming the window keeps a background pane's copy mode alive so switching
+	// back to it later resumes where the user left off.
 	s2, c2, st2 := newCopyModeFixture(80, 24, linesOf(60, "line %02d"))
+	c2.deleteCopyMode(1)
 	st2.paneID = 2
 	st2.rect = s2.paneRects()[2]
+	c2.setCopyMode(st2)
 	s2.toggleZoom()
-	if c2.copyMode != nil && c2.copyMode.open {
-		t.Fatalf("copy mode on a hidden pane stayed open: %+v", c2.copyMode)
+	if c2.copyModeFor(2) != st2 {
+		t.Fatalf("zooming another pane closed pane 2's copy mode: %+v", c2.copyModes)
+	}
+	if s2.focusedCopyMode(c2) != nil {
+		t.Fatalf("pane 1 should remain live while zoomed over pane 2's copy mode")
 	}
 }
 
@@ -462,6 +466,8 @@ func TestCopyModeMouseMapsWithinPane(t *testing.T) {
 
 func TestCopyModePaneFocusPreservesSelection(t *testing.T) {
 	s, c, st := newCopyModeFixture(80, 24, linesOf(60, "line %02d"))
+	p1Input := capturePaneInput(t, s.sess.panes[1])
+	p2Input := capturePaneInput(t, s.sess.panes[2])
 	sendBehaviorInput(s, c, "g", "g", "v", "l")
 	top, cursor, selected := st.top, st.cursor, st.selectedText()
 	check := func(paneID int) {
@@ -469,14 +475,45 @@ func TestCopyModePaneFocusPreservesSelection(t *testing.T) {
 		if got := s.activeWindow().activePane; got != paneID {
 			t.Fatalf("active pane = %d, want %d", got, paneID)
 		}
-		if c.copyMode != st || !st.open || st.paneID != 1 || st.top != top || st.cursor != cursor || st.selectedText() != selected {
+		if c.copyModeFor(1) != st || !st.open || st.paneID != 1 || st.top != top || st.cursor != cursor || st.selectedText() != selected {
 			t.Fatal("focus change disturbed copy mode on pane 1")
 		}
 	}
+
+	// Switching to pane 2 leaves pane 1's copy mode paused and makes pane 2 live:
+	// cursor motions and typing go to pane 2 and never move pane 1's highlight.
 	sendBehaviorInput(s, c, "\x01o")
 	check(2)
+	if s.focusedCopyMode(c) != nil {
+		t.Fatal("pane 2 should be live after switching focus from pane 1")
+	}
+	sendBehaviorInput(s, c, "l", "j", "q")
+	check(2)
+	requirePaneInput(t, p2Input, "ljq")
+
+	// An unfocused copy-mode pane shows the subtle top-left [copy] badge and
+	// hides the active green copy cursor, while the status bar returns to normal.
+	f := behaviorFrame(t, c)
+	rects := s.paneRects()
+	r1 := rects[1]
+	ch := s.sess.opts().chrome()
+	if got := rectText(f, layout.Rect{X: r1.X, Y: r1.Y, W: len(copyModeBadge), H: 1}); !strings.HasPrefix(got, copyModeBadge) {
+		t.Fatalf("unfocused copy pane top-left = %q, want %q", got, copyModeBadge)
+	}
+	badgeCell := cellAt(f, r1.X, r1.Y)
+	if badgeCell.FG != ch.modeStatus.fg || badgeCell.BG != ch.modeStatus.bg {
+		t.Fatalf("unfocused copy badge colors = %#x/%#x, want %#x/%#x", badgeCell.FG, badgeCell.BG, ch.modeStatus.fg, ch.modeStatus.bg)
+	}
+	if strings.Contains(rectText(f, layout.Rect{Y: 23, W: 80, H: 1}), "[copy mode]") {
+		t.Fatal("copy status bar remained visible while focused on live pane 2")
+	}
+
+	// Cycling back to pane 1 resumes copy mode and restores its status bar.
 	s.handleClientMessage(clientMsg{c, protocol.ActionCyclePane{}})
 	check(1)
+	if s.focusedCopyMode(c) != st {
+		t.Fatal("cycling back to pane 1 did not resume its copy mode")
+	}
 	sendBehaviorInput(s, c, "\x01q", "1")
 	check(2)
 	sendBehaviorInput(s, c, "\x01q0")
@@ -489,42 +526,86 @@ func TestCopyModePaneFocusPreservesSelection(t *testing.T) {
 	}
 	sendBehaviorInput(s, c, "h")
 	check(1)
-	rects := s.paneRects()
-	other := rects[2]
 
-	// A click only changes focus. Starting a new drag replaces the selection.
+	// Clicking pane 2 focuses pane 2 live; starting a drag on pane 2 opens a
+	// normal mouse selection on pane 2 without closing pane 1's copy mode.
+	other := rects[2]
 	x, y := other.X+2, other.Y+1
 	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: x, Y: y}}) {
 		t.Fatal("unexpected shutdown request")
 	}
 	check(2)
-
-	// The drag that follows becomes an ordinary mouse selection.
 	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: x, Y: y}}) {
 		t.Fatal("unexpected shutdown request")
 	}
-	if c.copyMode != nil || c.selection == nil || c.selection.paneID != 2 {
-		t.Fatalf("selection = %+v, want one on pane 2", c.selection)
+	if c.copyModeFor(1) != st || c.selection == nil || c.selection.paneID != 2 {
+		t.Fatalf("copy1=%v selection=%+v, want pane 1 copy mode preserved and mouse selection on pane 2", c.copyModeFor(1), c.selection)
+	}
+	requirePaneInput(t, p1Input, "")
+}
+
+func TestCopyModeIndependentPerPane(t *testing.T) {
+	s, c := newHelpServer(80, 24)
+	_, _ = s.sess.panes[1].vt.Write([]byte("ALPHA-1\r\nALPHA-2"))
+	_, _ = s.sess.panes[2].vt.Write([]byte("BRAVO-1\r\nBRAVO-2"))
+
+	// Enter copy mode on pane 1 and select on line 0.
+	sendBehaviorInput(s, c, "\x01[", "g", "g", "v", "l", "l")
+	st1 := c.copyModeFor(1)
+	if st1 == nil || st1.selectedText() != "ALP" {
+		t.Fatalf("pane 1 selection = %q, want ALP", st1.selectedText())
+	}
+
+	// Switch to pane 2 and enter copy mode independently.
+	sendBehaviorInput(s, c, "\x01o", "\x01[", "g", "g", "v", "l", "l", "l")
+	st2 := c.copyModeFor(2)
+	if st2 == nil || st2.selectedText() != "BRAV" {
+		t.Fatalf("pane 2 selection = %q, want BRAV", st2.selectedText())
+	}
+	if c.copyModeFor(1) != st1 || st1.selectedText() != "ALP" {
+		t.Fatal("opening and moving copy mode in pane 2 altered pane 1")
+	}
+
+	// Closing pane 2's copy mode leaves pane 1's copy mode intact.
+	sendBehaviorInput(s, c, "q")
+	if c.copyModeFor(2) != nil {
+		t.Fatal("q did not close focused pane 2 copy mode")
+	}
+	if c.copyModeFor(1) != st1 || st1.selectedText() != "ALP" {
+		t.Fatal("closing pane 2 copy mode closed pane 1 copy mode")
+	}
+
+	// Switching back to pane 1 lets y copy pane 1's original selection.
+	sendBehaviorInput(s, c, "\x01o", "y")
+	if c.copyModeFor(1) != nil {
+		t.Fatal("y did not close focused pane 1 copy mode")
+	}
+	clip, ok := queuedClipboard(c)
+	if !ok || clip.Text != "ALP" {
+		t.Fatalf("clipboard = %q (ok=%v), want ALP", clip.Text, ok)
 	}
 }
 
 func TestCopyModeSurvivesCyclingZoomedPanes(t *testing.T) {
 	s, c := newHelpServer(80, 24)
+	p2Input := capturePaneInput(t, s.sess.panes[2])
 	s.toggleZoom()
 	sendBehaviorInput(s, c, "\x01[", "v", "l")
-	st := c.copyMode
+	st := s.focusedCopyMode(c)
 	cursor, rect := st.cursor, st.rect
 	sendBehaviorInput(s, c, "\x01o")
-	if c.copyMode != st || s.activeWindow().activePane != 2 || st.covers(rect.X, rect.Y) {
-		t.Fatal("cycling zoom should hide the snapshot without closing it")
+	if c.copyModeFor(1) != st || s.activeWindow().activePane != 2 || s.focusedCopyMode(c) != nil {
+		t.Fatal("cycling zoom should keep pane 1 copy mode paused and make pane 2 live")
 	}
+	sendBehaviorInput(s, c, "ok")
+	requirePaneInput(t, p2Input, "ok")
 	sendBehaviorInput(s, c, "\x01o")
-	if c.copyMode != st || st.rect != rect || st.cursor != cursor || st.selKind != selectionChar {
+	if s.focusedCopyMode(c) != st || st.rect != rect || st.cursor != cursor || st.selKind != selectionChar {
 		t.Fatal("cycling back did not restore the zoomed selection")
 	}
 }
 
-func TestCopyModeWindowNavigation(t *testing.T) {
+func TestCopyModeWindowNavigationPreservesCopyMode(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		input []any
@@ -544,8 +625,9 @@ func TestCopyModeWindowNavigation(t *testing.T) {
 			addTestWindow(t, s, 10)
 			s.selectWindow(10)
 			s.selectWindow(0)
-			sendBehaviorInput(s, c, "\x01[", "v")
-			st := c.copyMode
+			sendBehaviorInput(s, c, "\x01[", "v", "l")
+			st := s.focusedCopyMode(c)
+			cursor, selected := st.cursor, st.selectedText()
 			f := behaviorFrame(t, c)
 			if len(f.Tabs) != 3 || cellAt(f, f.Tabs[1].Start+1, f.Rows-1).Ch != '1' {
 				t.Fatalf("missing copy-mode tab for window 1: %+v", f.Tabs)
@@ -553,32 +635,91 @@ func TestCopyModeWindowNavigation(t *testing.T) {
 			for _, msg := range tc.input {
 				s.handleClientMessage(clientMsg{c, msg})
 			}
-			if s.activeWindow().number != tc.want || c.copyMode != nil || st.open || c.windowGotoOpen {
-				t.Fatalf("want live window %d, got window %d (copy=%v, jump=%v)", tc.want, s.activeWindow().number, st.open, c.windowGotoOpen)
+			if s.activeWindow().number != tc.want || c.windowGotoOpen {
+				t.Fatalf("want window %d, got window %d (jump=%v)", tc.want, s.activeWindow().number, c.windowGotoOpen)
+			}
+			// Target window is live, while window 0's pane retains its copy mode.
+			if s.focusedCopyMode(c) != nil {
+				t.Fatal("target window should be live after switching windows")
+			}
+			if c.copyModeFor(1) != st || !st.open {
+				t.Fatal("window switch closed original pane's copy mode")
 			}
 			if _, copied := queuedClipboard(c); copied || len(s.pasteHistory) != 0 {
 				t.Fatal("window switch copied the selection")
 			}
+			// Returning to window 0 resumes copy mode with cursor and selection intact.
 			sendBehaviorInput(s, c, "\x01l")
-			if s.activeWindow().number != 0 || c.copyMode != nil {
-				t.Fatal("returning did not show the original live window")
+			if s.activeWindow().number != 0 || s.focusedCopyMode(c) != st || st.cursor != cursor || st.selectedText() != selected {
+				t.Fatal("returning did not resume the original pane's copy mode")
 			}
 		})
 	}
 }
 
-func TestCopyModeKeepsSnapshotUntilWindowJumpCommits(t *testing.T) {
+func TestCopyModeKeepsSearchAcrossWindowJumpAndMenus(t *testing.T) {
 	s, c, st := newCopyModeFixture(80, 24, linesOf(40, "line %02d"))
 	addTestWindow(t, s, 1)
 	addTestWindow(t, s, 10)
-	sendBehaviorInput(s, c, "/", "line", "\x010", "\x019", "\x011", "\x1b", "\x01x")
+	sendBehaviorInput(s, c, "/", "line", "\x010", "\x019", "\x011", "\x1b", "\x01k")
 	s.handleClientMessage(clientMsg{c, protocol.ActionSelectWindow{Index: 0}})
-	if c.copyMode != st || !st.searchActive || st.query != "line" || c.windowGotoOpen {
+	if s.focusedCopyMode(c) != st || !st.searchActive || st.query != "line" || c.windowGotoOpen {
 		t.Fatal("a cancelled, invalid, or same-window jump disturbed the search")
 	}
 	sendBehaviorInput(s, c, "\x011", "0")
-	if s.activeWindow().number != 10 || c.copyMode != nil {
-		t.Fatal("two-digit jump during search did not exit copy mode")
+	if s.activeWindow().number != 10 || s.focusedCopyMode(c) != nil || c.copyModeFor(1) != st {
+		t.Fatal("two-digit jump should switch to live window 10 while keeping window 0's copy mode")
+	}
+	sendBehaviorInput(s, c, "\x01l")
+	if s.focusedCopyMode(c) != st || !st.searchActive || st.query != "line" {
+		t.Fatal("returning to window 0 did not preserve active copy-mode search")
+	}
+}
+
+func TestCopyModePreservedUnderMenusAndSupportsAllPrefixChords(t *testing.T) {
+	s, c, st := newCopyModeFixture(80, 24, linesOf(40, "line %02d"))
+	s.pasteHistory = []string{"saved clip"}
+	p1Input := capturePaneInput(t, s.sess.panes[1])
+	sendBehaviorInput(s, c, "g", "g", "v", "l")
+	selected := st.selectedText()
+
+	// Menus sit on top of copy mode and leave it intact when closed.
+	for _, chord := range []string{"?", "s", "L", "="} {
+		sendBehaviorInput(s, c, "\x01"+chord)
+		if c.menu == menuNone {
+			t.Fatalf("Ctrl-a %s did not open menu from copy mode", chord)
+		}
+		if c.copyModeFor(1) != st {
+			t.Fatalf("Ctrl-a %s closed copy mode", chord)
+		}
+		sendBehaviorInput(s, c, "q")
+		if c.menu != menuNone || s.focusedCopyMode(c) != st || st.selectedText() != selected {
+			t.Fatalf("closing menu %s did not resume copy mode", chord)
+		}
+	}
+
+	// Zoom chord works while in copy mode and preserves copy mode on pane 1.
+	sendBehaviorInput(s, c, "\x01z")
+	if !s.activeWindow().zoomed || s.focusedCopyMode(c) != st {
+		t.Fatal("Ctrl-a z did not zoom while keeping copy mode")
+	}
+	sendBehaviorInput(s, c, "\x01z")
+	if s.activeWindow().zoomed || s.focusedCopyMode(c) != st {
+		t.Fatal("Ctrl-a z did not unzoom while keeping copy mode")
+	}
+
+	// Literal Ctrl-a and host paste never leak into a copy-mode pane.
+	sendBehaviorInput(s, c, "\x01\x01")
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.Paste{Data: []byte("leaked")}})
+	requirePaneInput(t, p1Input, "")
+	if s.focusedCopyMode(c) != st {
+		t.Fatal("literal Ctrl-a or paste closed copy mode")
+	}
+
+	// Splitting focuses the new pane live while keeping pane 1 in copy mode.
+	sendBehaviorInput(s, c, "\x01|")
+	if s.activeWindow().activePane == 1 || s.focusedCopyMode(c) != nil || c.copyModeFor(1) != st {
+		t.Fatal("Ctrl-a | should focus new live pane while preserving pane 1 copy mode")
 	}
 }
 
@@ -590,34 +731,32 @@ func TestPrefixBracketBindingsAndWheel(t *testing.T) {
 	p := s.sess.activePane()
 	_, _ = p.vt.Write([]byte("first\r\nsecond"))
 	s.handleWheel(c, -1)
-	if c.copyMode == nil || !c.copyMode.open {
+	if st := s.focusedCopyMode(c); st == nil {
 		t.Fatal("wheel up did not open copy mode")
-	}
-	if got := c.copyMode.lines[0].text(); got != "first" {
+	} else if got := st.lines[0].text(); got != "first" {
 		t.Fatalf("first copy line = %q, want first", got)
 	}
 	s.handleWheel(c, -1)
-	if c.copyMode == nil {
+	if s.focusedCopyMode(c) == nil {
 		t.Fatal("wheel up closed copy mode")
 	}
 	s.handleWheel(c, 1)
 	s.handleWheel(c, 1)
-	if c.copyMode != nil {
+	if s.focusedCopyMode(c) != nil {
 		t.Fatal("wheel down at the bottom should close copy mode")
 	}
 }
 
-func TestCopyModeGuardSwallowsPaneActions(t *testing.T) {
-	s, c, _ := newCopyModeFixture(80, 24, []copyLine{lineOf("text")})
-	before := s.sess.activeWindow().displayNumber()
+func TestCopyModeAllowsPaneActionsWithoutClosing(t *testing.T) {
+	s, c, st := newCopyModeFixture(80, 24, []copyLine{lineOf("text")})
 	if s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionToggleZoom{}}) {
 		t.Fatal("unexpected shutdown request")
 	}
-	if s.sess.activeWindow().displayNumber() != before || s.activeWindow().zoomed || c.copyMode == nil {
-		t.Fatal("pane action changed the session while copy mode was open")
+	if !s.activeWindow().zoomed || s.focusedCopyMode(c) != st {
+		t.Fatal("zoom action should work and preserve copy mode")
 	}
-	if !s.handleClientMessage(clientMsg{cli: c, msg: protocol.Input{Data: []byte("q")}}) && c.copyMode != nil {
-		t.Fatal("copy-mode input was not handled")
+	if !s.handleClientMessage(clientMsg{cli: c, msg: protocol.Input{Data: []byte("q")}}) && s.focusedCopyMode(c) != nil {
+		t.Fatal("copy-mode close key was not handled")
 	}
 }
 

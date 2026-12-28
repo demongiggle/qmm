@@ -481,6 +481,9 @@ func (s *Server) writeRaw(c *clientConn, data []byte) {
 	if !s.dropdownOpen() && s.activeWindowFrozen() {
 		return
 	}
+	if s.focusedCopyMode(c) != nil {
+		return
+	}
 	p := s.sess.focusedPane()
 	if p == nil {
 		return
@@ -637,6 +640,12 @@ func (s *Server) handlePaneKeyEvent(c *clientConn, ev protocol.KeyEvent) {
 		c.prefixBuf = c.prefixBuf[:0]
 		return
 	}
+	if s.focusedCopyMode(c) != nil {
+		if wire := termkeys.EncodeWire(ev); len(wire) > 0 {
+			s.handleCopyModeInput(c, wire)
+		}
+		return
+	}
 	if out := termkeys.Encode(ev, s.paneTerminalMode()); len(out) > 0 {
 		s.writeRaw(c, out)
 	}
@@ -658,8 +667,13 @@ func (s *Server) handlePaneInput(c *clientConn, data []byte) {
 		if pending.Len() == 0 {
 			return
 		}
-		s.writeRaw(c, termkeys.TranslateLegacyInput(pending.Bytes(), s.paneTerminalMode()))
+		raw := append([]byte(nil), pending.Bytes()...)
 		pending.Reset()
+		if s.focusedCopyMode(c) != nil {
+			s.handleCopyModeInput(c, raw)
+			return
+		}
+		s.writeRaw(c, termkeys.TranslateLegacyInput(raw, s.paneTerminalMode()))
 	}
 	for i := 0; i < len(data); i++ {
 		b := data[i]
@@ -685,6 +699,12 @@ func (s *Server) handlePaneInput(c *clientConn, data []byte) {
 					fireBinding(s, c, seq)
 					c.prefixArmed = false
 					c.prefixBuf = nil
+					if i+1 < len(data) && data[i+1] != prefixByte {
+						if ov := c.frontOverlay(); ov != nil && ov.key != nil {
+							s.routeOverlay(c, protocol.Input{Data: data[i+1:]})
+							return
+						}
+					}
 				case isPrefixOfBinding(seq):
 					// wait for more bytes
 				default:

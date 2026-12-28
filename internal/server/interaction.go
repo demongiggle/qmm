@@ -17,6 +17,16 @@ func (s *Server) cancelInterruptedGestures(c *clientConn, msg any) {
 	if c.selection != nil && !selectionKeepsAlive(msg) {
 		s.clearSelection(c)
 	}
+	if c.copyDragPaneID != 0 {
+		switch msg.(type) {
+		case protocol.ActionSelectStart, protocol.ActionSelectUpdate:
+		default:
+			if st := c.copyModeFor(c.copyDragPaneID); st != nil {
+				st.mouseDrag = false
+			}
+			c.copyDragPaneID = 0
+		}
+	}
 }
 
 func (s *Server) handleInput(c *clientConn, data []byte) {
@@ -75,6 +85,9 @@ func (s *Server) handlePaste(c *clientConn, data []byte) {
 			// pasted text cannot leak into hidden panes or confirm dialogs.
 			return
 		}
+	}
+	if s.focusedCopyMode(c) != nil {
+		return
 	}
 	if c.windowGotoOpen {
 		s.commitWindowGoto(c)

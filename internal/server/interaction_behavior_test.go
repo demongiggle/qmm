@@ -186,7 +186,7 @@ func TestWheelScrollsMenuViewport(t *testing.T) {
 			}
 			wheel := func(delta int) {
 				s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: delta}})
-				if c.menu != tc.menu || c.copyMode != nil {
+				if c.menu != tc.menu || c.hasCopyMode() {
 					t.Fatalf("wheel changed menu to %v or entered copy mode", c.menu)
 				}
 			}
@@ -283,14 +283,14 @@ func TestConfigWarningDuringCopyKeepsMouseBlockedUntilBothViewsClose(t *testing.
 	sendBehaviorInput(s, c, "\x01[")
 	s.showConfigWarning(c, configWarning{Reason: "test warning"})
 	s.broadcast()
-	// A warning blocks the outside click that would normally focus pane 2.
+	// A warning covers copy mode and blocks the outside click that would normally focus pane 2.
 	s.handleClientMessage(clientMsg{c, protocol.ActionFocus{X: 42, Y: 2}})
-	if !strings.Contains(frameText(behaviorFrame(t, c)), "[copy mode]") {
-		t.Fatal("outside click dismissed copy mode under a pending warning")
+	if !strings.Contains(frameText(behaviorFrame(t, c)), "CONFIGURATION WARNING") {
+		t.Fatal("warning did not cover copy mode")
 	}
 	sendBehaviorInput(s, c, "q")
-	if !strings.Contains(frameText(behaviorFrame(t, c)), "CONFIGURATION WARNING") {
-		t.Fatal("leaving copy mode did not reveal the pending warning")
+	if !strings.Contains(frameText(behaviorFrame(t, c)), "[copy mode]") {
+		t.Fatal("dismissing the warning did not reveal copy mode")
 	}
 	sendBehaviorInput(s, c, "\x1b", "live")
 	requirePaneInput(t, input, "live")
@@ -365,31 +365,27 @@ func TestHelpReplacesPanePickerForKeyboardAndPointer(t *testing.T) {
 
 func TestBatchedPrefixChordsPreserveMenuLifetimes(t *testing.T) {
 	for _, tc := range []struct {
-		name, chord, top string
-		revealsSessions  bool
+		name, first, second, top, below string
+		revealsBelow                    bool
 	}{
-		{"copy over sessions", "[", "[copy mode]", true},
-		{"settings replaces sessions", "s", "QMM SETTINGS", false},
+		{"sessions over copy", "[", "S", "QMM SESSIONS", "[copy mode]", true},
+		{"settings replaces sessions", "S", "s", "QMM SETTINGS", "QMM SESSIONS", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, c := newHelpServer(80, 24)
 			input := capturePaneInput(t, s.sess.activePane())
 			// Both prefix chords arrive in one protocol.Input message.
-			sendBehaviorInput(s, c, "\x01S\x01"+tc.chord)
+			sendBehaviorInput(s, c, "\x01"+tc.first+"\x01"+tc.second)
 			if !strings.Contains(frameText(behaviorFrame(t, c)), tc.top) {
 				t.Fatalf("missing top view %q", tc.top)
 			}
-			if tc.revealsSessions {
-				// Wheel-down at the end of scrollback closes copy mode.
+			sendBehaviorInput(s, c, "q")
+			if got := strings.Contains(frameText(behaviorFrame(t, c)), tc.below); got != tc.revealsBelow {
+				t.Fatalf("%s visible after closing %s = %t", tc.below, tc.top, got)
+			}
+			if tc.revealsBelow {
+				// Wheel-down at the end of scrollback closes the revealed copy mode.
 				s.handleClientMessage(clientMsg{c, protocol.ActionWheel{Delta: 1}})
-			} else {
-				sendBehaviorInput(s, c, "q")
-			}
-			if got := strings.Contains(frameText(behaviorFrame(t, c)), "QMM SESSIONS"); got != tc.revealsSessions {
-				t.Fatalf("sessions visible after closing %s = %t", tc.top, got)
-			}
-			if tc.revealsSessions {
-				sendBehaviorInput(s, c, "q")
 			}
 			sendBehaviorInput(s, c, "live")
 			requirePaneInput(t, input, "live")

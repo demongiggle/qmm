@@ -310,16 +310,19 @@ is modal for the keyboard: keys drive the view, and `Esc`, `q`, or `Ctrl-c`
 (`Ctrl-Y` by default; see settings above), or with `y` or `Enter`;
 `Ctrl-c` copies while a `v`/`V`/`Ctrl-v` selection is active.
 
-Switch windows with `Ctrl-a` followed by `n`, `p`, `l`, or a window number,
-or click a numbered tab on the copy status line. Switching windows exits
-copy mode without copying. Returning shows the live pane. Cancelling a jump
-or choosing the current window keeps the selection.
-
-Within a window, `Ctrl-a o`, `Ctrl-a q` followed by a pane number, and a
-click on another pane change focus while keeping copy mode on the original
-pane. Its scroll position and selection stay intact. If you cycle zoomed
-panes, the snapshot reappears when you cycle back. A drag that starts in
-the copy view stays clamped to its edges.
+Copy mode is per-pane and per-client: switching to another pane or window,
+opening menus or overlays (help, settings, sessions, layouts, paste history,
+drop-down, or dialogs), zooming, resizing, or splitting leaves each pane's
+copy view, scroll position, selection, and search intact. While focused on
+another pane, the paused pane hides its copy cursor and shows a subtle
+`[copy]` indicator in its top-left corner, and your keyboard controls the
+newly focused pane normally. Switching back resumes copy mode right where
+you left off. All `Ctrl-a` prefix chords remain available while a copy-mode
+pane is focused, and copy mode closes only when you close or copy from that
+pane while it is focused (or when the pane itself exits). A drag that starts
+inside a copy view stays clamped to its edges; dragging in another live pane
+starts an ordinary mouse selection there without disturbing existing copy
+modes.
 
 Dragging over text with the mouse selects it without entering copy mode; see
 [Mouse shortcuts](#mouse-shortcuts). The selection highlight stays visible
@@ -410,8 +413,9 @@ right-button input. Scrolling the wheel enters copy mode and moves through the
 active pane's scrollback (see above).
 The wheel also scrolls help, settings, sessions, saved layouts, and paste
 history while those menus are open. A wheel event dismisses the transient
-pane numbers. During copy mode, clicking another pane preserves the copy
-view. Starting a selection in another pane or dragging a divider exits it.
+pane numbers. During copy mode, clicking another pane, starting a mouse
+selection in another live pane, or dragging a divider preserves the original
+pane's copy view.
 
 Left-drag across text in a pane to select it. The moment the pointer leaves the
 cell it started in, qmm draws a character-wise selection over a frozen

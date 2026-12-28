@@ -30,9 +30,12 @@ type clientView struct {
 	confirmPaneID      int
 	confirmProcessName string
 
-	// prefix+[ opens copy mode: a per-client, vim-keyed view of the active
-	// pane's scrollback with an optional selection.
-	copyMode *copyModeState
+	// prefix+[ opens copy mode: a per-client, per-pane vim-keyed view of a
+	// pane's scrollback with an optional selection. Copy modes persist across
+	// pane switches, window switches, and menus until closed while focused or
+	// until the pane exits.
+	copyModes      map[int]*copyModeState
+	copyDragPaneID int
 
 	// selection is a mouse drag selection. It is not copy mode: it never
 	// captures the keyboard and never blocks other mouse actions.
@@ -80,7 +83,6 @@ const (
 	menuSessions
 	menuLayouts
 	menuPasteHistory
-	overlayCopy
 	overlayWarning
 	overlayConfirm
 	overlayPaneNumbers
