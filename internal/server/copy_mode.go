@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -32,7 +33,8 @@ type copyModeState struct {
 	// rect is the pane's screen viewport. Copy mode draws inside it and leaves
 	// the rest of the layout (other panes, borders, status bar) live, so it
 	// follows the layout while it stays open on the same pane.
-	rect layout.Rect
+	rect   layout.Rect
+	zoomed bool // the snapshot was visible in the floating zoom
 	// mouseDrag is true once a drag inside the copy view has re-anchored the
 	// selection, so select-update messages extend it instead of moving the
 	// keyboard cursor.
@@ -45,8 +47,9 @@ type copyModeState struct {
 	selKind selectionKind
 	anchor  copyPoint
 
-	count    int  // pending numeric prefix for a motion
-	pendingG bool // awaiting the second 'g' of gg
+	count    int       // pending numeric prefix for a motion
+	pendingG bool      // awaiting the second 'g' of gg
+	prefixAt time.Time // Ctrl-a belongs to this view, never to the live pane
 
 	searchActive   bool
 	searchBack     bool
@@ -380,10 +383,16 @@ func (s *Server) openCopyMode(c *clientConn, scrollUp int) {
 	s.broadcast()
 }
 
-// copyModeConsumesAction lets selection and wheel events reach the copy
-// handlers. A gesture outside the pane closes its copy view before normal
-// dispatch continues.
+// Focus changes leave the snapshot pinned to its pane. syncCopyModes drops
+// it before composing a different window, including switches by a peer.
 func (s *Server) copyModeConsumesAction(c *clientConn, action any) bool {
+	if c.windowGotoOpen {
+		s.closeWindowGoto(c)
+	}
+	switch action.(type) {
+	case protocol.ActionSelectWindow, protocol.ActionNextWindow, protocol.ActionPrevWindow, protocol.ActionCyclePane:
+		return false
+	}
 	if s.dropdownOpen() {
 		switch msg := action.(type) {
 		case protocol.ActionWheel, protocol.ActionSelectUpdate:
@@ -398,16 +407,12 @@ func (s *Server) copyModeConsumesAction(c *clientConn, action any) bool {
 		}
 	}
 	switch msg := action.(type) {
-	case protocol.ActionWheel, protocol.ActionSelectUpdate:
+	case protocol.ActionWheel, protocol.ActionSelectUpdate, protocol.ActionFocus:
 	case protocol.ActionSelectStart:
 		if !c.copyMode.covers(msg.X, msg.Y) {
 			s.closeCopyMode(c)
 		}
-	case protocol.ActionFocus:
-		if !c.copyMode.covers(msg.X, msg.Y) {
-			s.closeCopyMode(c)
-		}
-	case protocol.ActionSelectWindow, protocol.ActionDragStart, protocol.ActionTogglePaneZoom,
+	case protocol.ActionDragStart, protocol.ActionTogglePaneZoom,
 		protocol.ActionWindowDragStart, protocol.ActionWindowDragUpdate,
 		protocol.ActionWindowDragEnd, protocol.ActionWindowDragCancel, protocol.ActionMovePanePreview:
 		s.closeCopyMode(c)
@@ -449,14 +454,14 @@ func (st *copyModeState) scrToBuffer(x, y int) copyPoint {
 
 // syncCopyModes keeps every client's copy view pinned to the pane it was
 // opened on. It runs at the start of broadcast, so a layout change is reflected
-// before the frame is composed: the view follows its pane, and a pane that left
-// the active window (window switch, pane exit, zoom of another pane) closes the
-// view instead of leaving it drawn over the wrong cells.
+// before the frame is composed. Cycling an existing zoom temporarily hides
+// the snapshot. Leaving its window or losing its pane discards it.
 func (s *Server) syncCopyModes() {
 	if s.sess == nil {
 		return
 	}
 	var rects map[int]layout.Rect
+	w := s.activeWindow()
 	for c := range s.clients {
 		st := c.copyMode
 		if st == nil || !st.open {
@@ -466,6 +471,12 @@ func (s *Server) syncCopyModes() {
 			rects = s.paneRects()
 		}
 		r, ok := rects[st.paneID]
+		if !ok && st.zoomed && w != nil && w.zoomed && !s.dropdownOpen() &&
+			w.tree.Has(st.paneID) && s.sess.panes[st.paneID] != nil {
+			// No viewport until focus cycles back. Keep the cursor and selection.
+			st.rect = layout.Rect{}
+			continue
+		}
 		if !ok || r.W < 1 || r.H < 1 || s.sess.panes[st.paneID] == nil {
 			st.open = false
 			c.closeOverlay(overlayCopy)
@@ -473,6 +484,7 @@ func (s *Server) syncCopyModes() {
 			c.forceFull = true
 			continue
 		}
+		st.zoomed = w != nil && w.zoomed && !s.dropdownOpen()
 		if r != st.rect {
 			st.rect = r
 			st.ensureVisible()
@@ -498,6 +510,9 @@ func (s *Server) handleWheel(c *clientConn, delta int) {
 		if delta < 0 {
 			s.openCopyMode(c, clampInt(-delta, 0, 20)*wheelStepLines)
 		}
+		return
+	}
+	if st.rect.W == 0 {
 		return
 	}
 	if delta < 0 {
@@ -585,6 +600,50 @@ func normalizeCopyKey(seq string) string {
 	}
 }
 
+// copyNavigation accepts only navigation chords. Both structured keys and
+// legacy byte streams arrive here, sometimes with the entire chord together.
+func (s *Server) copyNavigation(c *clientConn, data []byte) bool {
+	st := c.copyMode
+	if len(data) == 0 {
+		return true
+	}
+	if !st.prefixAt.IsZero() && time.Since(st.prefixAt) > prefixTimeout {
+		st.prefixAt = time.Time{}
+	}
+	if !c.windowGotoOpen {
+		if st.prefixAt.IsZero() {
+			if data[0] != prefixByte {
+				return false
+			}
+			data = data[1:]
+			if len(data) == 0 {
+				st.prefixAt = time.Now()
+				return true
+			}
+		}
+		st.prefixAt = time.Time{}
+		key := data[0]
+		if !c.configWarningOpen && (strings.ContainsRune("nploq", rune(key)) || key >= '0' && key <= '9') {
+			fireBinding(s, c, string(key))
+		}
+		data = data[1:]
+		if c.displayPanesOpen && len(data) > 0 {
+			s.handleDisplayPanesInput(c, data)
+		}
+	}
+	for len(data) > 0 && c.windowGotoOpen {
+		if s.windowGotoExpired(c) {
+			s.commitWindowGoto(c)
+			break
+		}
+		if !s.consumeWindowGotoInput(c, data) {
+			break
+		}
+		data = data[1:]
+	}
+	return true
+}
+
 // handleCopyModeInput consumes vim-style keys. Unknown keys are swallowed so
 // nothing can leak into the pane while the overlay is open.
 func (s *Server) handleCopyModeInput(c *clientConn, data []byte) {
@@ -592,7 +651,16 @@ func (s *Server) handleCopyModeInput(c *clientConn, data []byte) {
 	if st == nil || !st.open {
 		return
 	}
+	if s.copyNavigation(c, data) {
+		return
+	}
 	seq := normalizeCopyKey(string(data))
+	if st.rect.W == 0 {
+		if seq == "q" || seq == "\x1b" || seq == "\x03" {
+			s.closeCopyMode(c)
+		}
+		return
+	}
 
 	if st.searchActive {
 		switch {
@@ -799,7 +867,9 @@ func (c *compositor) drawCopyMode(setCell copyCellSetter, st *copyModeState) {
 // drawCopyStatusBar paints the copy-mode status line over the session status
 // bar. Covering the bar keeps the pane's last row for scrollback and makes the
 // copy state obvious with a distinct style from the active theme.
-func (c *compositor) drawCopyStatusBar(setCell helpSetCell, cols, rows int, st *copyModeState) {
+func (c *compositor) drawCopyStatusBar(frame *protocol.Frame, setCell helpSetCell, s *session) {
+	cols, rows := frame.Cols, frame.Rows
+	st := c.copyMode
 	if cols < 1 || rows < 1 {
 		return
 	}
@@ -809,8 +879,39 @@ func (c *compositor) drawCopyStatusBar(setCell helpSetCell, cols, rows int, st *
 		setCell(x, y, ' ', style.fg, style.bg, 0)
 	}
 
+	// Keep at least half the row for copy status and search input. Only
+	// complete, visible tab labels get click targets.
+	if len(s.windows.ordered) > 1 {
+		limit := cols / 2
+		width := 0
+		for _, w := range s.windows.ordered {
+			end := width + len(fmt.Sprintf("[%d]", w.number))
+			if end > limit {
+				break
+			}
+			frame.Tabs = append(frame.Tabs, protocol.Tab{
+				Index: w.number, Name: w.name, Start: width, End: end,
+				Active: w == s.activeWindow(), Zoomed: w.zoomed, Frozen: w.frozen,
+			})
+			width = end + 1
+		}
+		cols -= width
+		for i := range frame.Tabs {
+			tab := &frame.Tabs[i]
+			tab.Start += cols
+			tab.End += cols
+			fg, bg := style.fg, style.bg
+			if tab.Active {
+				fg, bg = c.chrome.activeFG, c.chrome.activeBorder
+			}
+			putHelpText(setCell, tab.Start, y, tab.End-tab.Start, fmt.Sprintf("[%d]", tab.Index), fg, bg, protocol.StyleBold)
+		}
+	}
+
 	var label string
 	switch {
+	case st.rect.W == 0:
+		label = " [copy mode]  Ctrl-a o cycle panes  q quit"
 	case st.searchActive:
 		prefix := "/"
 		if st.searchBack {
@@ -827,7 +928,7 @@ func (c *compositor) drawCopyStatusBar(setCell helpSetCell, cols, rows int, st *
 		label = fmt.Sprintf(" [copy mode]  line %d/%d  col %d", st.cursor.line+1, len(st.lines), st.cursor.col+1)
 	}
 	hint := "  q quit  y copy  v select  / search"
-	if len([]rune(label))+len([]rune(hint)) > cols {
+	if st.rect.W == 0 || len([]rune(label))+len([]rune(hint)) > cols {
 		hint = ""
 	}
 	x := 0

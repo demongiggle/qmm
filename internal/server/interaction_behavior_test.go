@@ -283,8 +283,7 @@ func TestConfigWarningDuringCopyKeepsMouseBlockedUntilBothViewsClose(t *testing.
 	sendBehaviorInput(s, c, "\x01[")
 	s.showConfigWarning(c, configWarning{Reason: "test warning"})
 	s.broadcast()
-	// Copy mode gets keys first, but a warning blocks the outside click that
-	// would normally close copy mode and focus the second pane.
+	// A warning blocks the outside click that would normally focus pane 2.
 	s.handleClientMessage(clientMsg{c, protocol.ActionFocus{X: 42, Y: 2}})
 	if !strings.Contains(frameText(behaviorFrame(t, c)), "[copy mode]") {
 		t.Fatal("outside click dismissed copy mode under a pending warning")

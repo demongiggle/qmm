@@ -40,6 +40,12 @@ func init() {
 				if v.copyMode != nil {
 					v.copyMode.open = false
 					v.copyMode = nil
+					if v.windowGotoOpen {
+						v.closeOverlay(overlayWindowGoto)
+					}
+					if v.displayPanesOpen {
+						v.closeOverlay(overlayPaneNumbers)
+					}
 				}
 			},
 			key: (*Server).handleCopyModeInput,
@@ -111,9 +117,10 @@ func init() {
 			f.view.drawSettings(f.frame, f.canvas.set, f.frame.Cols, f.frame.Rows, f.session.opts())
 		}),
 		{
-			kind:   overlayPaneNumbers,
-			active: func(v *clientView) bool { return v.displayPanesOpen },
-			enter:  func(v *clientView) { v.displayPanesOpen = true },
+			kind:    overlayPaneNumbers,
+			suspend: func(kind overlayKind) bool { return kind == overlayCopy },
+			active:  func(v *clientView) bool { return v.displayPanesOpen },
+			enter:   func(v *clientView) { v.displayPanesOpen = true },
 			leave: func(v *clientView) {
 				v.displayPanesOpen = false
 				v.displayPanesInput = ""
@@ -144,6 +151,8 @@ func init() {
 			// Numeric jumps consume a byte stream in the normal key parser.
 			kind:   overlayWindowGoto,
 			active: func(v *clientView) bool { return v.windowGotoOpen },
+			// Keep the snapshot until the jump actually changes windows.
+			suspend: func(kind overlayKind) bool { return kind == overlayCopy },
 			enter: func(v *clientView) {
 				v.windowGotoOpen = true
 				v.windowGotoInput = ""
@@ -184,6 +193,10 @@ func overlayFor(kind overlayKind) *overlayDefinition {
 
 func (v *clientView) frontOverlay() *overlayDefinition {
 	for i := range overlays {
+		// The pane picker temporarily covers copy mode without discarding it.
+		if overlays[i].kind == overlayCopy && v.displayPanesOpen {
+			continue
+		}
 		if overlays[i].active(v) {
 			return &overlays[i]
 		}
@@ -225,10 +238,8 @@ func (v *clientView) closeOverlay(kind overlayKind) {
 // Lifecycle and internal events are handled before reaching this path.
 func (s *Server) routeOverlay(c *clientConn, msg any) bool {
 	input, keyboard := msg.(protocol.Input)
-	for _, overlay := range overlays {
-		if !overlay.active(&c.clientView) {
-			continue
-		}
+	// Expiring the picker can reveal a copy view that owns this same key.
+	for overlay := c.frontOverlay(); overlay != nil; overlay = c.frontOverlay() {
 		if keyboard {
 			if overlay.expire != nil && overlay.expire(s, c) {
 				continue
