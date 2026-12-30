@@ -81,23 +81,14 @@ func newSession() *session {
 	return s
 }
 
-// windowPaneIDs returns a window's live pane IDs in creation order. Pane IDs
-// are never reused, so sorting gives stable numbers for prefix+q within a
-// window even after nested splits.
-func (s *session) windowPaneIDs(w *window) []int {
+// fallbackActivePane selects the previous pane in creation order, or the
+// first remaining pane when removedID was the first.
+func (s *session) fallbackActivePane(w *window, removedID int) (int, bool) {
 	if w == nil || w.tree == nil {
-		return nil
+		return 0, false
 	}
 	ids := w.tree.Panes()
 	sort.Ints(ids)
-	return ids
-}
-
-// fallbackActivePane picks the replacement active pane in w after removedID
-// leaves w's tree. It selects the previous pane in pane-number (creation)
-// order, or the first remaining pane when removedID was the first.
-func (s *session) fallbackActivePane(w *window, removedID int) (int, bool) {
-	ids := s.windowPaneIDs(w)
 	if len(ids) == 0 {
 		return 0, false
 	}

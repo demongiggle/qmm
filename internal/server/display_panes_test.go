@@ -16,7 +16,7 @@ func newManyPaneServer(t *testing.T, count int) (*Server, *clientConn) {
 	s, c := newHelpServer(80, 24)
 	w := s.activeWindow()
 	for id := 3; id <= count; id++ {
-		if !w.tree.Split(1, id, layout.Vertical) {
+		if !w.tree.Split(id-1, id, layout.Vertical) {
 			t.Fatalf("could not add pane %d", id)
 		}
 		s.sess.panes[id] = &pane{id: id, vt: vt10x.New(vt10x.WithSize(80, 23))}
@@ -108,6 +108,40 @@ func TestDisplayPanesFitsSmallTerminal(t *testing.T) {
 	if strings.Contains(frameText(tooSmall), "███") {
 		t.Error("pane numbers should not cover the terminal-too-small notice")
 	}
+}
+
+func TestDisplayPanesScreenOrder(t *testing.T) {
+	s, c := newHelpServer(100, 32)
+	w := s.activeWindow()
+	// Split the right column first so creation order and tree traversal
+	// both differ from the visible rows [1, 2] and [4, 3].
+	for id, parent := range []int{2, 1} {
+		p := &pane{id: id + 3}
+		p.initTerminal(49, 15)
+		s.sess.panes[p.id] = p
+		w.tree.Split(parent, p.id, layout.Horizontal)
+	}
+	check := func(want []int) {
+		t.Helper()
+		s.relayout()
+		for n, id := range want {
+			fireBinding(s, c, "q")
+			if c.frame == nil || len(c.frame.Panes) != len(want) {
+				t.Fatal("missing pane badges")
+			}
+			if got := c.frame.Panes[n]; got.Number != n || got.ID != id {
+				t.Fatalf("badge %d = %+v, want pane ID %d", n, got, id)
+			}
+			s.handleInput(c, []byte{byte('0' + n)})
+			if w.activePane != id {
+				t.Fatalf("jump %d selected pane %d, want %d", n, w.activePane, id)
+			}
+		}
+	}
+	check([]int{1, 2, 4, 3})
+	w.tree.Swap(1, 4)
+	w.zoomed = true
+	check([]int{4, 2, 1, 3})
 }
 
 func TestDisplayPanesNumberSelectsPane(t *testing.T) {

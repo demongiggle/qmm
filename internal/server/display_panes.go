@@ -224,7 +224,7 @@ func (s *Server) selectDisplayPane(c *clientConn, number int) {
 	if w == nil {
 		return
 	}
-	ids := s.sess.windowPaneIDs(w)
+	ids := paneIDsInScreenOrder(c.frameGeometry(w, s.contentRect()).splitRects())
 	if number < 0 || number >= len(ids) {
 		c.enqueue(protocol.Notice{Text: "qmm: invalid pane number"})
 		return

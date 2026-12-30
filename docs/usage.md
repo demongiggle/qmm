@@ -161,7 +161,8 @@ builds that lack restart support need one manual `qmm kill-server` followed by
 appears in every pane and the status bar hints at the range. Press a number to
 focus that pane; `Esc`, `q`, `Ctrl-c`, or any other non-number key cancels.
 The overlay belongs only to the attached client and clears after about two
-seconds. Numbers start at zero and follow pane creation order.
+seconds. Numbers start at zero and follow the top edge of each pane from
+top to bottom. Panes that start on the same row are numbered left to right.
 
 With more than ten panes, a first digit that could begin a two-digit number
 waits briefly: type the next digit, press Enter to accept the first digit, or

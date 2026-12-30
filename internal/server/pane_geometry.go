@@ -1,6 +1,8 @@
 package server
 
 import (
+	"sort"
+
 	"github.com/creack/pty"
 
 	"github.com/demongiggle/qmm/internal/layout"
@@ -48,6 +50,26 @@ func (v *clientView) frameGeometry(w *window, area layout.Rect) paneGeometry {
 
 func (g paneGeometry) splitRects() map[int]layout.Rect {
 	return g.tree.Compute(g.area)
+}
+
+// paneIDsInScreenOrder assigns numbers by the top-left corner of each split,
+// including the splits underneath a floating zoom.
+func paneIDsInScreenOrder(rects map[int]layout.Rect) []int {
+	ids := make([]int, 0, len(rects))
+	for id := range rects {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		a, b := rects[ids[i]], rects[ids[j]]
+		if a.Y != b.Y {
+			return a.Y < b.Y
+		}
+		if a.X != b.X {
+			return a.X < b.X
+		}
+		return ids[i] < ids[j]
+	})
+	return ids
 }
 
 // windowPaneRects returns the active window's committed pane viewports,

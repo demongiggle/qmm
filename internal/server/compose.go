@@ -107,10 +107,6 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 	}
 	w := s.activeWindow()
 	activeColor := c.chrome.activeBorder
-	paneNumbers := make(map[int]int)
-	for n, id := range s.windowPaneIDs(w) {
-		paneNumbers[id] = n
-	}
 	render := func() protocol.Frame {
 		if overlay := v.frontOverlay(); overlay != nil && overlay.draw != nil {
 			overlay.draw(overlayFrame{view: c, session: s, frame: &frame, canvas: canvas})
@@ -157,14 +153,8 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 		rects := previewTree.Compute(area)
 		borders := previewTree.Borders(area)
 
-		previewIDs := previewTree.Panes()
-		sort.Ints(previewIDs)
-		previewNumbers := make(map[int]int, len(previewIDs))
-		for n, id := range previewIDs {
-			previewNumbers[id] = n
-		}
-
-		for id, r := range rects {
+		for n, id := range paneIDsInScreenOrder(rects) {
+			r := rects[id]
 			p := s.panes[id]
 			if p == nil {
 				continue
@@ -178,7 +168,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 				activeRect, haveActive = r, true
 			}
 			frame.Panes = append(frame.Panes, protocol.PaneRect{
-				ID: id, Number: previewNumbers[id], X: r.X, Y: r.Y, W: r.W, H: r.H,
+				ID: id, Number: n, X: r.X, Y: r.Y, W: r.W, H: r.H,
 				Active: id == previewPaneID,
 			})
 		}
@@ -230,8 +220,10 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 		geometry := v.frameGeometry(w, area)
 		rects := geometry.splitRects()
 		borders := geometry.tree.Borders(area)
+		activeNumber := 0
 
-		for id, r := range rects {
+		for n, id := range paneIDsInScreenOrder(rects) {
+			r := rects[id]
 			p := s.panes[id]
 			if p == nil {
 				continue
@@ -250,6 +242,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 				blitPane(setPaneCell, p, r, &c.chrome)
 			}
 			if id == w.activePane {
+				activeNumber = n
 				activeRect, haveActive = r, true
 			}
 			if id == w.activePane && geometry.zoom == nil {
@@ -263,7 +256,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 				}
 			}
 			frame.Panes = append(frame.Panes, protocol.PaneRect{
-				ID: id, Number: paneNumbers[id], X: r.X, Y: r.Y, W: r.W, H: r.H,
+				ID: id, Number: n, X: r.X, Y: r.Y, W: r.W, H: r.H,
 				Active: id == w.activePane && (geometry.zoom == nil || c.displayPanesOpen),
 			})
 		}
@@ -356,7 +349,7 @@ func (v *clientView) compose(s *session, cols, rows int, forceFull bool) protoco
 					setCell(x1, y, '│', activeColor, c.chrome.background, 0)
 				}
 				frame.Panes = append(frame.Panes, protocol.PaneRect{
-					ID: w.activePane, Number: paneNumbers[w.activePane], X: outer.X, Y: outer.Y,
+					ID: w.activePane, Number: activeNumber, X: outer.X, Y: outer.Y,
 					W: outer.W, H: outer.H, Active: true, Zoomed: true,
 				})
 			}

@@ -593,7 +593,7 @@ func newThreePaneCreationOrderServer() *Server {
 	s, _ := newHelpServer(80, 24)
 	w := s.activeWindow()
 	// newHelpServer starts with panes 1 and 2 (DFS [1, 2]). Splitting pane 1
-	// yields DFS [1, 3, 2] while creation / prefix+q order is [1, 2, 3].
+	// yields DFS [1, 3, 2] while creation order is [1, 2, 3].
 	p3 := &pane{id: 3}
 	p3.initTerminal(39, 11)
 	s.sess.panes[3] = p3
