@@ -41,7 +41,7 @@ with everything intact. One binary, auto-managed config, help on demand.
 * 🖱️ **Mouse + keyboard** — click focus, double-click zoom, drag dividers/tabs, right-drag to move panes, pinned `[+]` opens a window.
 * 🔍 **Floating zoom** — `Ctrl-a z` centers the pane with `Z` flag, toggle restores.
 * ⬇️ **Drop-down panel** — ``Ctrl-a ` `` summons a session-wide drawer (30% of the height by default); the same shell waits in every window.
-* 🗂️ **Windows with context** — `*` active, auto-name, `c/n/p/0-9/l`.
+* 🗂️ **Windows with context** — `*` active, auto-name or `Ctrl-a ,` rename, `c/n/p/0-9/l`.
 * 📐 **Layouts you keep** — `Ctrl-a L` save/restore window tree + commands.
 * ❄️ **Freeze** — `Ctrl-a f` locks input, output keeps flowing.
 * 📋 **Copy lots, paste any** — `Ctrl-a [` vim mode + mouse drag, `Ctrl-Y` copy, `Ctrl-a ]` / `=` paste; host pastes are bracketed-aware and CRLF-safe.

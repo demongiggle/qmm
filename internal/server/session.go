@@ -43,8 +43,8 @@ type window struct {
 	zoomed     bool
 	frozen     bool
 	name       string
-	// pinnedName keeps an explicit layout name visible instead of letting
-	// automatic process-based renaming replace it.
+	// pinnedName keeps an explicit window or layout name visible instead of
+	// letting automatic process-based renaming replace it.
 	pinnedName bool
 }
 

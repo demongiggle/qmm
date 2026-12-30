@@ -129,7 +129,7 @@ func (c *clientConn) cancelDropdownBackgroundInteractions() {
 	c.windowDrag = nil
 	c.selection = nil
 	c.clearRepeat()
-	for _, kind := range []overlayKind{overlayPaneNumbers, overlayMovePane, overlayWindowGoto} {
+	for _, kind := range []overlayKind{overlayPaneNumbers, overlayMovePane, overlayWindowGoto, overlayWindowRename} {
 		if overlayFor(kind).active(&c.clientView) {
 			c.closeOverlay(kind)
 		}

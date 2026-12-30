@@ -5,6 +5,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/rivo/uniseg"
+
 	"github.com/demongiggle/qmm/internal/layout"
 	"github.com/demongiggle/qmm/internal/protocol"
 )
@@ -460,30 +462,32 @@ func (c *compositor) drawStatusBar(frame *protocol.Frame, setCell func(x, y int,
 			}
 		}
 		label += " "
-		runes := []rune(label)
-		if col+len(runes) > tabLimit {
-			truncated := string(runes[:max(0, tabLimit-col)]) + "…"
-			runes = []rune(truncated)
+		avail := tabLimit - col
+		if avail <= 0 {
+			break
+		}
+		text := label
+		drawWidth := avail
+		if uniseg.StringWidth(label) > avail {
+			drawWidth = min(cols-col, avail+1)
+			text = fitHelpText(label, drawWidth)
 		}
 		start := col
 		isMoveTarget := mvHasTarget && idx == mv.targetWindow
-		for _, r := range runes {
-			fg, bg := bar.fg, bar.bg
-			var st uint8
-			switch {
-			case isMoveTarget:
-				fg, bg = c.chrome.activeFG, activeColor
-				st = protocol.StyleBold
-			case isActive && mvHasTarget:
-				fg, bg = bar.accent, bar.bg
-				st = protocol.StyleBold
-			case isActive:
-				fg, bg = c.chrome.activeFG, activeColor
-				st = protocol.StyleBold
-			}
-			setCell(col, sbY, r, fg, bg, st)
-			col++
+		fg, bg := bar.fg, bar.bg
+		var st uint8
+		switch {
+		case isMoveTarget:
+			fg, bg = c.chrome.activeFG, activeColor
+			st = protocol.StyleBold
+		case isActive && mvHasTarget:
+			fg, bg = bar.accent, bar.bg
+			st = protocol.StyleBold
+		case isActive:
+			fg, bg = c.chrome.activeFG, activeColor
+			st = protocol.StyleBold
 		}
+		col += putHelpText(setCell, col, sbY, drawWidth, text, fg, bg, st)
 		frame.Tabs = append(frame.Tabs, protocol.Tab{Index: idx, Start: start, End: col, Name: ww.name, Active: isActive, Zoomed: ww.zoomed, Frozen: ww.frozen})
 		col++ // separator gap
 		if col >= tabLimit {

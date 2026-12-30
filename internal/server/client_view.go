@@ -64,6 +64,9 @@ type clientView struct {
 	windowGotoOpen     bool
 	windowGotoInput    string
 	windowGotoDeadline time.Time
+
+	// prefix+, opens an inline status-bar prompt to rename the active window.
+	windowRename *windowRenameState
 }
 
 type confirmKind uint8
@@ -88,6 +91,7 @@ const (
 	overlayPaneNumbers
 	overlayMovePane
 	overlayWindowGoto
+	overlayWindowRename
 	overlayFrozenWarning
 )
 

@@ -124,6 +124,16 @@ func init() {
 			dismiss: (*Server).closeMovePane,
 		},
 		{
+			kind:    overlayWindowRename,
+			active:  func(v *clientView) bool { return v.windowRename != nil },
+			leave:   func(v *clientView) { v.windowRename = nil },
+			key:     (*Server).handleWindowRenameInput,
+			dismiss: (*Server).closeWindowRename,
+			draw: func(f overlayFrame) {
+				f.view.drawWindowRenameBar(f.frame, f.canvas.set, f.frame.Cols, f.frame.Rows)
+			},
+		},
+		{
 			// Numeric jumps consume a byte stream in the normal key parser.
 			kind:   overlayWindowGoto,
 			active: func(v *clientView) bool { return v.windowGotoOpen },

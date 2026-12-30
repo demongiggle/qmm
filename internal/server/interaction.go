@@ -81,6 +81,10 @@ func (s *Server) handlePaste(c *clientConn, data []byte) {
 			continue
 		}
 		if overlay.key != nil {
+			if overlay.kind == overlayWindowRename {
+				s.handleWindowRenamePaste(c, data)
+				return
+			}
 			// Swallow pastes while a modal overlay owns keyboard input so
 			// pasted text cannot leak into hidden panes or confirm dialogs.
 			return

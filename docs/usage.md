@@ -9,6 +9,7 @@ Prefix is `Ctrl-a`: press and release it, then press the next key.
 | `Ctrl-a` `\|` | Split left/right |
 | `Ctrl-a` `-` | Split top/bottom |
 | `Ctrl-a` `c` | New window |
+| `Ctrl-a` `,` | Rename active window (Enter saves, empty resets auto-name, Esc cancels) |
 | `Ctrl-a` `n` / `p` | Next / previous window |
 | `Ctrl-a` `l` | Back to last window |
 | `Ctrl-a` `Shift+←/→` | Move active window one slot (stops at either end) |
@@ -36,6 +37,16 @@ Prefix is `Ctrl-a`: press and release it, then press the next key.
 The split keys match the divider they draw: `|` separates left/right panes
 and `-` separates top/bottom panes. New panes and windows take focus
 immediately, so the next keystrokes go to the shell you just opened.
+
+Press `Ctrl-a` `,` (matching tmux) to rename the active window inline in the
+status bar. The prompt starts with the current name and supports standard
+line-editing keys (`←`/`→`, `Home`/`End`, `Ctrl-a`/`Ctrl-e`, `Ctrl-u`,
+`Ctrl-k`, `Ctrl-w`, `Backspace`/`Delete`, and single-line paste). Press `Enter`
+to save and pin the name so automatic process renaming leaves it alone; submit
+an empty name to clear the pin and resume automatic naming (`window N` when
+automatic naming is off). `Esc`, `Ctrl-c`, or clicking cancels without changes.
+The prompt is local to the attached client, and custom names survive detach and
+`qmm restart`.
 
 Press `Ctrl-a` `f` to freeze a window for every attached client. Output keeps
 updating, and the split layout and zoom stay in place. A frozen tab shows

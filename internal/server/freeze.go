@@ -36,7 +36,7 @@ func (c *clientConn) cancelFrozenWindowInteractions() {
 	c.drag = nil
 	c.paneMove = nil
 	c.windowDrag = nil
-	for _, kind := range []overlayKind{overlayPaneNumbers, overlayConfirm} {
+	for _, kind := range []overlayKind{overlayPaneNumbers, overlayConfirm, overlayWindowRename} {
 		if overlayFor(kind).active(&c.clientView) {
 			c.closeOverlay(kind)
 		}

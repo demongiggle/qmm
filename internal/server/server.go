@@ -387,6 +387,7 @@ func (s *Server) broadcast() {
 	s.syncCopyModes()
 	s.syncPaneMoves()
 	s.syncPaneCloseConfirms()
+	s.syncWindowRenames()
 	// A selection pins the pane viewport it was started on. If the layout
 	// moved the pane (split, zoom, window switch, pane exit), the snapshot is
 	// stale: drop it rather than draw it over the wrong rectangle.

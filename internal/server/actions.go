@@ -413,6 +413,8 @@ var prefixBindings = []prefixBinding{
 	prefixBind("|", func(s *Server, c *clientConn) { s.splitActive(layout.Vertical) }),
 	prefixBind("-", func(s *Server, c *clientConn) { s.splitActive(layout.Horizontal) }),
 	prefixBind("c", func(s *Server, c *clientConn) { s.newWindow() }),
+	// tmux-style rename-window: inline status-bar prompt for the active window.
+	prefixBind(",", (*Server).openWindowRename),
 	prefixBind("n", func(s *Server, c *clientConn) { s.cycleWindow(1) }),
 	prefixBind("p", func(s *Server, c *clientConn) { s.cycleWindow(-1) }),
 	// tmux-style last-window: toggle back to the previously active window.
