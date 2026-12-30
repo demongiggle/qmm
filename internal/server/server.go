@@ -25,6 +25,8 @@ type Config struct {
 	SessionName string
 	// Version is the build version reported in SessionInfo queries.
 	Version string
+	// InitialDir sets the first shell directory for detached sessions.
+	InitialDir string
 
 	persistenceFiles *persistenceFiles
 }
@@ -76,6 +78,7 @@ type Server struct {
 	newConns    chan *clientConn
 	deadConns   chan *clientConn
 	infoReqs    chan chan protocol.SessionInfo
+	paneReqs    chan paneCall
 	renameReqs  chan renameCall
 	restartReqs chan chan error
 	renderCh    chan struct{}
@@ -165,6 +168,7 @@ func Run(cfg Config) error {
 		newConns:     make(chan *clientConn, 16),
 		deadConns:    make(chan *clientConn, 16),
 		infoReqs:     make(chan chan protocol.SessionInfo, 16),
+		paneReqs:     make(chan paneCall),
 		renameReqs:   make(chan renameCall, 16),
 		restartReqs:  make(chan chan error, 16),
 		renderCh:     make(chan struct{}, 1),
@@ -235,7 +239,7 @@ func Run(cfg Config) error {
 
 	area := s.contentRect()
 	if !s.restoreRestartState() {
-		if _, err := s.sess.newWindow(area.W, area.H); err != nil {
+		if _, err := s.sess.newWindowIn(cfg.InitialDir, area.W, area.H); err != nil {
 			return fmt.Errorf("create initial window: %w", err)
 		}
 	}
@@ -257,6 +261,8 @@ func Run(cfg Config) error {
 			s.removeClient(c)
 		case reply := <-s.infoReqs:
 			reply <- s.sessionInfo()
+		case call := <-s.paneReqs:
+			s.handlePaneCall(call)
 		case call := <-s.renameReqs:
 			if time.Now().After(call.deadline) {
 				continue

@@ -87,6 +87,17 @@ digits, `.`, `_` or `-`; see [name restrictions](docs/usage.md#renaming-a-sessio
 The running daemon must support rename. Existing shells keep their launch-time
 `QMM_SESSION`; new panes get the new name.
 
+Start a [headless session](docs/usage.md#headless-sessions) from a script
+and attach when you want to see it.
+
+```sh
+qmm new -d dev 'pwd'
+qmm split -t dev -h
+qmm send-keys -t dev:0.1 'echo hello' Enter
+qmm capture-pane -t dev:0.1
+qmm attach dev
+```
+
 Your first minute (`Ctrl-a` = prefix, press-release then next key):
 
 > 💡 Forgot a key? Press `Ctrl-a ?` anytime — the built-in cheatsheet shows you how to operate qmm, no docs needed.

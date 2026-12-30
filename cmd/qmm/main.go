@@ -58,6 +58,10 @@ func main() {
 		if err := runNew(os.Args[2:]); err != nil {
 			fatal(err)
 		}
+	case "send-keys", "capture-pane", "split", "new-window":
+		if err := runPaneCommand(os.Args[1], os.Args[2:], os.Stdout); err != nil {
+			fatal(err)
+		}
 	case "attach":
 		if err := runAttach(os.Args[2:]); err != nil {
 			fatal(err)
@@ -100,6 +104,11 @@ Usage:
   qmm                        Attach to the default (or sole) session, starting it if needed
   qmm ls                     List all running sessions
   qmm new [name]             Start a fresh session (auto-named if omitted) and attach
+  qmm new -d [name [command]]  Start detached, optionally submit a shell command
+  qmm send-keys -t target [-l] key ...  Send keys (-l for literal text)
+  qmm capture-pane -t target [-S row]   Print screen (negative row includes history)
+  qmm split -t target [-h|-v]           Split left/right (-h) or top/bottom (-v, default)
+  qmm new-window -t target [-n name]    Create and focus a window
   qmm attach [name]          Attach to a running session (default if omitted)
   qmm kill-session <name>    Terminate a specific session
   qmm kill-server [name]     Terminate a session (or --all to stop every session)
@@ -108,6 +117,9 @@ Usage:
   qmm update                 Install the latest qmm release
   qmm --help                 Show this help
   qmm --version              Show version
+
+Targets: session, session:window or session:window.pane (e.g. work:0.1).
+Omitted indices use the active selection. Pane numbers match Ctrl-a q.
 
 Self-update: qmm update downloads the newest release binary for this platform
 and atomically replaces the executable. qmm update --arch arm64 chooses an
@@ -161,6 +173,7 @@ func runServer(args []string) error {
 	fs := flag.NewFlagSet("qmm server", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var name string
+	initialDir := fs.String("initial-dir", "", "initial shell directory")
 	fs.StringVar(&name, "session", sessions.DefaultName, "session name")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -173,6 +186,7 @@ func runServer(args []string) error {
 	}
 	return server.Run(server.Config{
 		SessionName: name,
+		InitialDir:  *initialDir,
 		Version:     version,
 	})
 }
@@ -254,11 +268,15 @@ func ensureDefaultAndAttach() error {
 }
 
 func runNew(args []string) error {
-	if len(args) > 1 {
-		return fmt.Errorf("usage: qmm new [name]")
+	detached := len(args) > 0 && args[0] == "-d"
+	if detached {
+		args = args[1:]
+	}
+	if len(args) > 2 || !detached && len(args) > 1 {
+		return fmt.Errorf("usage: qmm new [name] | qmm new -d [name [command]]")
 	}
 	var name string
-	if len(args) == 1 {
+	if len(args) >= 1 {
 		name = args[0]
 		if err := sessions.ValidateName(name); err != nil {
 			return err
@@ -276,6 +294,39 @@ func runNew(args []string) error {
 	}
 	if dialable(sock) {
 		return fmt.Errorf("session %q already exists (use `qmm attach %s`)", name, name)
+	}
+	if detached {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		pid, err := launchServer(name, sock, cwd)
+		if err != nil {
+			return err
+		}
+		if err := waitForServerReady(sock, 5*time.Second); err != nil {
+			return err
+		}
+		// A socket can appear before the first shell is ready. Verify that
+		// the daemon answering at this name is the child we just launched.
+		info, err := sessions.QueryInfo(sock, 5*time.Second)
+		if err != nil {
+			return fmt.Errorf("start session %q: %w", name, err)
+		}
+		if info.PID != pid || info.Name != name {
+			return fmt.Errorf("session %q was replaced during startup", name)
+		}
+		if len(args) == 2 {
+			_, err = sendPaneRequest(sock, protocol.PaneRequest{
+				Name: name, PID: pid, Window: 0, Pane: 0,
+				Action: "send-keys", Input: []byte(args[1] + "\r"),
+			})
+			if err != nil {
+				return fmt.Errorf("session started but command submission failed: %w", err)
+			}
+		}
+		fmt.Println(name)
+		return nil
 	}
 	return startAndAttach(name)
 }
@@ -404,29 +455,37 @@ func serverLockReleased(lockPath, sock string) bool {
 }
 
 func spawnServer(name, sock string) error {
+	_, err := launchServer(name, sock, "")
+	return err
+}
+
+func launchServer(name, sock, dir string) (int, error) {
 	exe, err := sessions.ResolveExecutable(startupExe)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	logPath := sessions.LogPath(sock, name)
 	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return fmt.Errorf("open server log: %w", err)
+		return 0, fmt.Errorf("open server log: %w", err)
 	}
 	cmd := exec.Command(exe, "server", "--session", name)
+	if dir != "" {
+		cmd.Args = append(cmd.Args, "--initial-dir", dir)
+	}
 	cmd.Stdin = nil
 	cmd.Stdout = logf
 	cmd.Stderr = logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		logf.Close()
-		return fmt.Errorf("start server: %w", err)
+		return 0, fmt.Errorf("start server: %w", err)
 	}
 	// The child keeps the log file open; close our copy.
 	_ = logf.Close()
 	// Reap in background so we don't leave a zombie if it exits immediately.
 	go func() { _ = cmd.Wait() }()
-	return nil
+	return cmd.Process.Pid, nil
 }
 
 func execArgsForSwitch(req *client.SwitchRequest) []string {

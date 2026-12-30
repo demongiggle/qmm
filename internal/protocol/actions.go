@@ -72,6 +72,8 @@ func init() {
 	registerMessage(Paste{}, wireMessage{requires: CapPaste})
 	registerMessage(RestartRequest{}, wireMessage{requires: CapRestart})
 	registerMessage(Restarting{}, wireMessage{requires: CapRestart})
+	registerMessage(PaneRequest{}, wireMessage{requires: CapPaneControl})
+	registerMessage(PaneResult{}, wireMessage{requires: CapPaneControl})
 	registerMessage(RenameRequest{}, wireMessage{requires: CapRename})
 	registerMessage(RenameResult{}, wireMessage{requires: CapRename})
 

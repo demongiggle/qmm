@@ -27,11 +27,12 @@ const (
 
 // pane is one shell running inside a PTY, rendered through a virtual terminal.
 type pane struct {
-	id   int
-	cmd  *exec.Cmd
-	ptmx *os.File
-	vt   vt10x.Terminal
-	sb   scrollback
+	id             int
+	cmd            *exec.Cmd
+	ptmx           *os.File
+	vt             vt10x.Terminal
+	sb             scrollback
+	controlWriting atomic.Bool
 }
 
 // window is a tab inside the session, holding a split tree of panes.
@@ -376,7 +377,11 @@ func (p *pane) kill() {
 // newWindow creates and activates a fresh window with one pane. Its shell
 // starts in the active pane's working directory, matching splits.
 func (s *session) newWindow(cols, rows int) (*window, error) {
-	p, err := s.spawnPane(s.activePaneCWD(), cols, rows)
+	return s.newWindowIn(s.activePaneCWD(), cols, rows)
+}
+
+func (s *session) newWindowIn(dir string, cols, rows int) (*window, error) {
+	p, err := s.spawnPane(dir, cols, rows)
 	if err != nil {
 		return nil, err
 	}
@@ -437,11 +442,16 @@ func (s *session) splitActivePane(cols, rows int, dir layout.Direction) (*window
 		return nil, fmt.Errorf("no active window")
 	}
 	// New pane starts in the same working directory as the current one.
-	np, err := s.spawnPane(s.activePaneCWD(), cols, rows)
+	return s.splitPane(w, w.activePane, cols, rows, dir)
+}
+
+func (s *session) splitPane(w *window, target, cols, rows int, dir layout.Direction) (*window, error) {
+	_, cwd := fgInfo(s.panes[target])
+	np, err := s.spawnPane(cwd, cols, rows)
 	if err != nil {
 		return nil, err
 	}
-	if !w.tree.Split(w.activePane, np.id, dir) {
+	if !w.tree.Split(target, np.id, dir) {
 		np.kill()
 		delete(s.panes, np.id)
 		return nil, fmt.Errorf("split failed")
