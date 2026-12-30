@@ -336,6 +336,7 @@ func TestConcurrentServerStartup(t *testing.T) {
 }
 
 func TestMultiClientMinSize(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
 	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
@@ -395,6 +396,7 @@ done:
 // the wire: focus by coordinates, border drag (start/update/end), keyboard
 // resize, and window selection by index.
 func TestFocusDragAndResize(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
 	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}
@@ -628,6 +630,7 @@ func TestNewWindowInheritsActivePaneCWD(t *testing.T) {
 // pane end to end, and that held Ctrl-Right presses repeat without a prefix
 // (byte -> prefix state machine -> tree resize).
 func TestPrefixArrowResize(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
 	dir := filepath.Join(t.TempDir(), "sock")
 	t.Setenv("QMM_CONFIG", dir+"/config.toml")
 	cfg := Config{SocketDir: dir}

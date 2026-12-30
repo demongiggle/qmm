@@ -2,6 +2,97 @@
 
 Prefix is `Ctrl-a`: press and release it, then press the next key.
 
+## Headless sessions
+
+You can start a shell, split its window, send input and read the terminal
+from a script. No client has to be attached. Start with an unused session
+name and a daemon launched by a version of qmm that supports these commands.
+
+### 1. Start a session in the current directory
+
+```sh
+qmm new -d work 'pwd'
+qmm ls
+qmm capture-pane -t work
+```
+
+`new -d` prints the session name. Omit `'pwd'` for an idle shell, or use
+`qmm new -d` to get an automatically chosen name. The optional command runs
+in the first interactive shell, which stays available after the command
+finishes. Input is asynchronous. If the directory hasn't appeared yet,
+repeat the capture.
+
+### 2. Build a three-pane window
+
+```sh
+qmm split -t work -h
+qmm split -t work:0.1 -v
+```
+
+The first split creates a pane on the right. The second splits that pane
+top to bottom. Each split focuses the new pane.
+
+```text
+Window 0
+┌──────────┬──────────┐
+│          │ work:0.1 │
+│ work:0.0 ├──────────┤
+│          │ work:0.2 │
+└──────────┴──────────┘
+```
+
+| Target | Which pane receives the command? |
+| --- | --- |
+| `work` | Active pane of the active window |
+| `work:0` | Active pane of window 0 |
+| `work:0.1` | Pane 1 of window 0 |
+
+Window numbers match the tabs. Pane numbers match `Ctrl-a q` and can
+change when you rearrange the layout. Both start at zero.
+
+### 3. Run a job and inspect it from another window
+
+```sh
+qmm send-keys -t work:0.1 'seq 100' Enter
+qmm send-keys -t work:0.2 'sleep 300' Enter
+qmm new-window -t work -n logs
+qmm capture-pane -t work:0.1
+qmm capture-pane -t work:0.1 -S -100
+qmm send-keys -t work:0.2 C-c
+```
+
+The new window becomes active. The first capture prints the visible rows
+of the upper-right pane. The second also includes up to 100 older rows,
+so you can see the beginning of the sequence. `C-c` interrupts `sleep`
+in the lower-right pane. Sending keys and capturing output leave focus on
+`logs`. A successful send confirms input delivery. The command may still be running.
+
+### 4. Attach and clean up
+
+```sh
+qmm attach work
+```
+
+Press `Ctrl-a 0` to see the three panes, then `Ctrl-a q` to check their
+numbers. Detach with `Ctrl-a d`. When you're finished, run
+`qmm kill-session work` from the original terminal to close all four shells.
+
+### Headless command reference
+
+| Command | Behavior |
+| --- | --- |
+| `qmm new -d [name [command]]` | Start detached and print the name. Quote the entire command as one argument. |
+| `qmm split -t target [-h\|-v]` | Split left/right with `-h` or top/bottom with `-v` (default). |
+| `qmm new-window -t target [-n name]` | Create and focus a window. `-n` pins its name. |
+| `qmm send-keys -t target [-l] key ...` | Concatenate arguments without adding spaces. `-l` treats key names as text. |
+| `qmm capture-pane -t target [-S row]` | Print plain text through the bottom of the screen. Row 0 is the first visible row. Negative rows reach into scrollback. |
+
+`send-keys` recognizes `Enter`, `Tab`, `Space`, `Escape`, `BSpace`,
+`Up`, `Down`, `Left`, `Right` and `C-a` through `C-z`. Other arguments
+are text. Use `qmm send-keys -t work -l Enter` to type the word “Enter”.
+Use `--` before text starting with a dash. Frozen windows allow capture
+and reject `send-keys` and `split`.
+
 ## Panes and windows
 
 | Keys | Action |
