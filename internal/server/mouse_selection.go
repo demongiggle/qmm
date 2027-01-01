@@ -47,16 +47,12 @@ func (st *selectionState) pointAt(x, y int) copyPoint {
 	return copyPoint{line: line, col: col}
 }
 
-// scrollBy moves the snapshot viewport and the selection endpoint together, so
-// the wheel extends the selection into (or back out of) scrollback.
+// scrollBy moves the snapshot viewport without adjusting the selection.
 func (st *selectionState) scrollBy(n int) {
 	if len(st.lines) == 0 {
 		return
 	}
-	old := st.top
 	st.top = clampInt(st.top+n, 0, st.maxTop())
-	st.cursor.line = clampInt(st.cursor.line+(st.top-old), 0, len(st.lines)-1)
-	st.cursor.col = clampInt(st.cursor.col, 0, lineLenAt(st.lines, st.cursor.line)-1)
 }
 
 func (st *selectionState) inSelection(line, col int) bool {
@@ -68,9 +64,10 @@ func (st *selectionState) selectedText() string {
 }
 
 // selectionKeepsAlive reports whether msg may leave a pending mouse selection
-// in place. Drag updates and wheel steps extend it, and Input is inspected by
-// handleInput (the copy key copies, anything else returns to the live pane).
-// Every other message cancels the selection before it is applied.
+// in place. Drag updates extend it, wheel steps scroll its snapshot without
+// changing the selection, and Input is inspected by handleInput (the copy key
+// copies, anything else returns to the live pane). Every other message cancels
+// the selection before it is applied.
 func selectionKeepsAlive(msg interface{}) bool {
 	switch msg.(type) {
 	case protocol.Input, protocol.KeyEvent, protocol.ActionWheel, protocol.ActionSelectStart, protocol.ActionSelectUpdate:

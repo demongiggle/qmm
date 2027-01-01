@@ -189,6 +189,24 @@ func (st *copyModeState) scrollBy(n int) {
 	st.ensureVisible()
 }
 
+// scrollViewport moves only the viewport, leaving the cursor and any active
+// selection anchored in place. Positive n goes towards newer lines, negative
+// n towards older scrollback.
+func (st *copyModeState) scrollViewport(n int) {
+	st.top = clampInt(st.top+n, 0, st.maxTop())
+}
+
+// wheelScroll scrolls copy mode in response to mouse wheel input. When a
+// selection is active, only the viewport moves so scrolling does not adjust
+// the selection; otherwise the cursor rides with the viewport.
+func (st *copyModeState) wheelScroll(n int) {
+	if st.selKind != selectionNone {
+		st.scrollViewport(n)
+		return
+	}
+	st.scrollBy(n)
+}
+
 func (st *copyModeState) move(dLine, dCol, count int) {
 	st.cursor.line = clampInt(st.cursor.line+dLine*count, 0, len(st.lines)-1)
 	st.cursor.col = clampInt(st.cursor.col+dCol*count, 0, st.lineLen(st.cursor.line)-1)
@@ -400,7 +418,7 @@ func (st *copyModeState) findNext(reverse bool) {
 func (s *Server) openCopyMode(c *clientConn, scrollUp int) {
 	if st := s.focusedCopyMode(c); st != nil {
 		if scrollUp > 0 {
-			st.scrollBy(-scrollUp)
+			st.wheelScroll(-scrollUp)
 			c.forceFull = true
 			s.broadcast()
 		}
@@ -546,8 +564,8 @@ func (s *Server) handleWheel(c *clientConn, delta int) {
 	if delta == 0 {
 		return
 	}
-	// A pending mouse selection owns the wheel: it extends the selection into
-	// the frozen snapshot instead of scrolling the live pane.
+	// A pending mouse selection owns the wheel: it scrolls the frozen snapshot
+	// without adjusting the selection or entering copy mode.
 	if c.selection != nil {
 		s.wheelSelection(c, delta)
 		return
@@ -564,10 +582,10 @@ func (s *Server) handleWheel(c *clientConn, delta int) {
 	}
 	if delta < 0 {
 		// Towards older scrollback lines.
-		st.scrollBy(-clampInt(-delta, 0, 20) * wheelStepLines)
+		st.wheelScroll(-clampInt(-delta, 0, 20) * wheelStepLines)
 	} else {
 		before := st.top
-		st.scrollBy(clampInt(delta, 0, 20) * wheelStepLines)
+		st.wheelScroll(clampInt(delta, 0, 20) * wheelStepLines)
 		if st.top == before && st.top >= st.maxTop() {
 			s.closeCopyMode(c)
 			return
@@ -575,6 +593,27 @@ func (s *Server) handleWheel(c *clientConn, delta int) {
 	}
 	c.forceFull = true
 	s.broadcast()
+}
+
+// handleCopyModeClick handles a mouse click inside the focused pane's copy
+// view: it clears any active selection and moves the copy cursor to the
+// clicked cell. Clicks outside the copy view return false so focusing another
+// pane preserves this pane's copy mode.
+func (s *Server) handleCopyModeClick(c *clientConn, x, y int) bool {
+	st := s.focusedCopyMode(c)
+	if st == nil || !st.covers(x, y) {
+		return false
+	}
+	p := st.scrToBuffer(x, y)
+	changed := st.selKind != selectionNone || st.cursor != p
+	st.selKind = selectionNone
+	st.cursor = p
+	st.clearCount()
+	if changed {
+		c.forceFull = true
+		s.broadcast()
+	}
+	return true
 }
 
 func (s *Server) copySelection(c *clientConn) {

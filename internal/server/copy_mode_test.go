@@ -788,3 +788,179 @@ func TestCopySelectionClampsOnUTF8Boundary(t *testing.T) {
 		t.Fatal("history should contain only the capped clipboard text")
 	}
 }
+
+func TestCopyModeWheelDoesNotAdjustActiveSelection(t *testing.T) {
+	s, c, st := newCopyModeFixture(80, 24, linesOf(60, "line %02d"))
+	// Drag-select a substring inside the copy view.
+	r := st.rect
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r.X, Y: r.Y + 5}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: r.X, Y: r.Y + 5}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: r.X + 6, Y: r.Y + 5}})
+
+	anchor, cursor, selected, top := st.anchor, st.cursor, st.selectedText(), st.top
+	if st.selKind != selectionChar || selected == "" {
+		t.Fatalf("unexpected initial selection: kind=%v text=%q", st.selKind, selected)
+	}
+
+	// Wheel up scrolls the viewport without moving the selection endpoints.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -2}})
+	if st.top != top-2*wheelStepLines {
+		t.Fatalf("top after wheel up = %d, want %d", st.top, top-2*wheelStepLines)
+	}
+	if st.anchor != anchor || st.cursor != cursor || st.selKind != selectionChar || st.selectedText() != selected {
+		t.Fatalf("wheel up altered selection: anchor=%+v cursor=%+v text=%q, want %+v..%+v %q",
+			st.anchor, st.cursor, st.selectedText(), anchor, cursor, selected)
+	}
+
+	// Wheel down scrolls back without altering the selection.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: 1}})
+	if st.top != top-wheelStepLines {
+		t.Fatalf("top after wheel down = %d, want %d", st.top, top-wheelStepLines)
+	}
+	if st.anchor != anchor || st.cursor != cursor || st.selectedText() != selected {
+		t.Fatalf("wheel down altered selection: anchor=%+v cursor=%+v text=%q, want %+v..%+v %q",
+			st.anchor, st.cursor, st.selectedText(), anchor, cursor, selected)
+	}
+
+	// Copying after scrolling still copies the original selection.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.Input{Data: []byte("y")}})
+	clip, ok := queuedClipboard(c)
+	if !ok || clip.Text != selected {
+		t.Fatalf("clipboard = %q (ok=%v), want %q", clip.Text, ok, selected)
+	}
+}
+
+func TestCopyModeKeyboardPageScrollStillExtendsSelection(t *testing.T) {
+	s, c, st := newCopyModeFixture(80, 10, linesOf(60, "row %02d"))
+	st.gotoLine(30)
+	copyKeys(s, c, "v", "\x15") // visual mode + Ctrl-u
+	if st.selKind != selectionChar {
+		t.Fatalf("selKind = %v, want selectionChar", st.selKind)
+	}
+	if st.cursor.line >= st.anchor.line {
+		t.Fatalf("Ctrl-u did not move cursor upward in visual mode: anchor=%+v cursor=%+v", st.anchor, st.cursor)
+	}
+}
+
+func TestCopyModeClickCancelsSelectionAndMovesCursor(t *testing.T) {
+	s, c, st := newCopyModeFixture(80, 24, linesOf(60, "line %02d"))
+	r := st.rect
+
+	// Enter selection via mouse drag.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r.X, Y: r.Y + 2}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: r.X, Y: r.Y + 2}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: r.X + 4, Y: r.Y + 4}})
+	if st.selKind != selectionChar {
+		t.Fatalf("selKind = %v, want selectionChar", st.selKind)
+	}
+
+	// Scroll away so the old cursor is no longer at the clicked spot, then click inside the pane.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -3}})
+	clickX, clickY := r.X+3, r.Y+6
+	wantCursor := st.scrToBuffer(clickX, clickY)
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: clickX, Y: clickY}})
+
+	if s.focusedCopyMode(c) != st {
+		t.Fatal("clicking inside copy view closed copy mode")
+	}
+	if st.selKind != selectionNone {
+		t.Fatalf("click inside copy view did not cancel selection: selKind=%v", st.selKind)
+	}
+	if st.cursor != wantCursor {
+		t.Fatalf("cursor = %+v, want %+v", st.cursor, wantCursor)
+	}
+	bar := rectText(behaviorFrame(t, c), layout.Rect{Y: 23, W: 80, H: 1})
+	if strings.Contains(bar, "-- VISUAL --") || !strings.Contains(bar, "[copy mode]") {
+		t.Fatalf("copy status bar after click = %q, want [copy mode]", bar)
+	}
+
+	// Starting a fresh drag right after clicking still works cleanly.
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r.X, Y: r.Y + 1}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: r.X, Y: r.Y + 1}})
+	s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: r.X + 3, Y: r.Y + 1}})
+	if st.selKind != selectionChar || st.selectedText() != "line" {
+		t.Fatalf("new drag after click = kind:%v text:%q, want selectionChar \"line\"", st.selKind, st.selectedText())
+	}
+}
+
+func TestCopyModeClickCancelsSelectionWhenZoomedFrozenOrInDropdown(t *testing.T) {
+	t.Run("zoomed", func(t *testing.T) {
+		s, c, st := newCopyModeFixture(80, 24, linesOf(40, "line %02d"))
+		s.toggleZoom()
+		r := st.rect
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: r.X, Y: r.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: r.X + 3, Y: r.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r.X + 2, Y: r.Y + 3}})
+		if st.selKind != selectionNone {
+			t.Fatalf("click inside zoomed copy mode did not cancel selection: %v", st.selKind)
+		}
+		if want := st.scrToBuffer(r.X+2, r.Y+3); st.cursor != want {
+			t.Fatalf("cursor = %+v, want %+v", st.cursor, want)
+		}
+	})
+
+	t.Run("frozen", func(t *testing.T) {
+		s, c, st := newCopyModeFixture(80, 24, linesOf(40, "line %02d"))
+		s.activeWindow().frozen = true
+		r := st.rect
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: r.X, Y: r.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: r.X + 3, Y: r.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r.X + 2, Y: r.Y + 2}})
+		if st.selKind != selectionNone {
+			t.Fatalf("click inside frozen copy mode did not cancel selection: %v", st.selKind)
+		}
+		if s.activeWindow().activePane != 1 {
+			t.Fatalf("frozen window changed active pane to %d", s.activeWindow().activePane)
+		}
+		// Clicking pane 2 while frozen must neither switch focus nor disturb pane 1's copy mode.
+		other := s.paneRects()[2]
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: r.X, Y: r.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: other.X + 1, Y: other.Y + 1}})
+		if s.activeWindow().activePane != 1 || st.selKind != selectionChar {
+			t.Fatalf("click outside frozen pane altered state: active=%d selKind=%v", s.activeWindow().activePane, st.selKind)
+		}
+	})
+
+	t.Run("dropdown", func(t *testing.T) {
+		s, c := newHelpServer(80, 24)
+		_, inner := s.dropdownRects()
+		drop, _ := attachTestDropdownPane(t, s, "drop-line-1\r\ndrop-line-2\r\n")
+		s.sess.dropdown.open = true
+
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionWheel{Delta: -1}})
+		st := s.focusedCopyMode(c)
+		if st == nil || st.paneID != drop.id {
+			t.Fatalf("dropdown copy mode did not open: %+v", st)
+		}
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: inner.X, Y: inner.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: inner.X + 4, Y: inner.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: inner.X + 1, Y: inner.Y + 1}})
+		if !s.dropdownOpen() || s.focusedCopyMode(c) != st {
+			t.Fatal("click inside dropdown copy mode closed dropdown or copy mode")
+		}
+		if st.selKind != selectionNone {
+			t.Fatalf("click inside dropdown copy mode did not cancel selection: %v", st.selKind)
+		}
+		if want := st.scrToBuffer(inner.X+1, inner.Y+1); st.cursor != want {
+			t.Fatalf("dropdown cursor = %+v, want %+v", st.cursor, want)
+		}
+	})
+
+	t.Run("overlay_preserves_selection", func(t *testing.T) {
+		s, c, st := newCopyModeFixture(80, 24, linesOf(40, "line %02d"))
+		r := st.rect
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectStart{X: r.X, Y: r.Y}})
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionSelectUpdate{X: r.X + 3, Y: r.Y}})
+		sendBehaviorInput(s, c, "\x01?")
+		if c.menu != menuHelp {
+			t.Fatal("help menu did not open")
+		}
+		s.handleClientMessage(clientMsg{cli: c, msg: protocol.ActionFocus{X: r.X + 2, Y: r.Y + 2}})
+		if c.menu != menuNone {
+			t.Fatal("click did not dismiss help menu")
+		}
+		if st.selKind != selectionChar {
+			t.Fatalf("click dismissing overlay cleared copy mode selection: %v", st.selKind)
+		}
+	})
+}

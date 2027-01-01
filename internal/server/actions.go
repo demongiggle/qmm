@@ -72,6 +72,9 @@ func (s *Server) handleClientMessage(in clientMsg) bool {
 		if s.routeOverlay(c, in.msg) {
 			return false
 		}
+		if focus, ok := in.msg.(protocol.ActionFocus); ok && s.handleCopyModeClick(c, focus.X, focus.Y) {
+			return false
+		}
 		if s.dropdownConsumesAction(c, in.msg) {
 			return false
 		}

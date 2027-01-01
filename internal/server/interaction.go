@@ -10,10 +10,10 @@ func (s *Server) cancelInterruptedGestures(c *clientConn, msg any) {
 	s.cancelInterruptedDrag(c, msg)
 	s.cancelInterruptedPaneMove(c, msg)
 	s.cancelInterruptedWindowDrag(c, msg)
-	// A mouse selection is not modal: only the messages that extend it (drag
-	// updates, wheel steps, and the input that may carry the copy key) keep it
-	// alive. Anything else — focus, window switch, split, resize, detach —
-	// cancels the selection first and then runs normally.
+	// A mouse selection is not modal: only drag updates, wheel scrolling of the
+	// snapshot, and input that may carry the copy key keep it alive. Anything
+	// else — focus, window switch, split, resize, detach — cancels the selection
+	// first and then runs normally.
 	if c.selection != nil && !selectionKeepsAlive(msg) {
 		s.clearSelection(c)
 	}

@@ -404,7 +404,9 @@ redraws itself at the new size. Double-width glyphs (CJK and other full-width
 runes) occupy two terminal cells in the live screen, scrollback, selection,
 and copying, and stay intact across edits and resizes. The mouse wheel
 scrolls copy mode; wheel-up enters it from a live pane and wheel-down at the
-bottom closes it.
+bottom closes it. Scrolling the wheel while a copy-mode selection is active
+moves only the viewport without changing the selection, and clicking inside the
+focused copy view cancels the selection and moves the copy cursor there.
 
 ### Mouse shortcuts
 
@@ -437,8 +439,8 @@ actions. Press the configured copy key — `Ctrl-Y` by default — to copy
 the selection to the host clipboard and qmm's paste history and return to the
 live pane, where `Ctrl-a` `]` pastes it. `y`, `Enter`, `Esc`, and `Ctrl-c` are
 ordinary keys here and go to the shell, just like everything else. Scrolling
-the wheel with a selection active extends it into (or back out of) the
-scrollback; wheel-down on the newest line ends it.
+the wheel with a selection active scrolls the snapshot without changing the
+selection; wheel-down on the newest line ends it.
 
 Because qmm asks the terminal for mouse events, a plain drag belongs to qmm and
 the terminal makes no selection of its own. Most terminals let you hold

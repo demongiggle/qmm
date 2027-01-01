@@ -270,35 +270,50 @@ func TestCtrlCCopiesKeyboardSelection(t *testing.T) {
 	}
 }
 
-func TestWheelExtendsMouseSelectionIntoScrollback(t *testing.T) {
+func TestWheelScrollsMouseSelectionSnapshotWithoutChangingSelection(t *testing.T) {
 	s, c := newHelpServer(80, 24)
 	sel := &selectionState{
 		paneID: 1,
 		lines:  linesOf(40, "row %02d"),
-		rect:   layout.Rect{X: 0, Y: 0, W: 80, H: 23},
+		rect:   s.paneRects()[1],
 	}
 	sel.top = sel.maxTop()
 	if sel.top == 0 {
 		t.Fatal("fixture expected a scrolled-down viewport")
 	}
 	sel.anchor = copyPoint{line: 25, col: 0}
-	sel.cursor = sel.anchor
+	sel.cursor = copyPoint{line: 25, col: 5}
+	wantText := sel.selectedText()
 	c.selection = sel
 
-	s.handleWheel(c, -1) // wheel up one notch
+	s.handleWheel(c, -2) // wheel up two notches
 
-	wantTop := sel.maxTop() - wheelStepLines
+	if c.selection != sel {
+		t.Fatal("wheel up cleared the mouse selection")
+	}
+	wantTop := sel.maxTop() - 2*wheelStepLines
 	if sel.top != wantTop {
 		t.Fatalf("top = %d, want %d", sel.top, wantTop)
 	}
-	if got, want := sel.cursor.line, 25-wheelStepLines; got != want {
-		t.Fatalf("cursor.line = %d, want it to ride the view upward into scrollback", got)
+	if sel.anchor != (copyPoint{line: 25, col: 0}) || sel.cursor != (copyPoint{line: 25, col: 5}) {
+		t.Fatalf("wheel up altered selection bounds: %+v..%+v", sel.anchor, sel.cursor)
 	}
-	if !sel.inSelection(sel.cursor.line, 0) || !sel.inSelection(25, 0) {
-		t.Fatalf("selection bounds do not cover the extended range: %+v..%+v", sel.anchor, sel.cursor)
+	if got := sel.selectedText(); got != wantText {
+		t.Fatalf("selected text after wheel up = %q, want %q", got, wantText)
 	}
 	if c.hasCopyMode() {
 		t.Fatal("wheel with a selection must not enter copy mode")
+	}
+
+	s.handleWheel(c, 1) // wheel down one notch
+	if c.selection != sel {
+		t.Fatal("wheel down above the newest line cleared the mouse selection")
+	}
+	if sel.top != sel.maxTop()-wheelStepLines {
+		t.Fatalf("top after wheel down = %d, want %d", sel.top, sel.maxTop()-wheelStepLines)
+	}
+	if sel.anchor != (copyPoint{line: 25, col: 0}) || sel.cursor != (copyPoint{line: 25, col: 5}) || sel.selectedText() != wantText {
+		t.Fatalf("wheel down altered selection: %+v..%+v (%q)", sel.anchor, sel.cursor, sel.selectedText())
 	}
 }
 
